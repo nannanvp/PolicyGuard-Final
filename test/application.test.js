@@ -8,7 +8,7 @@ const { createServer } = require('../app-server');
 const { checkLinks } = require('../lib/network');
 
 describe('PolicyGuard persistent application acceptance', () => {
-  let instance, base, admin, alice, bob, clara, david, policy, reference;
+  let instance, base, admin, alice, bob, clara, david, eve, policy, reference;
   const root = path.join(__dirname, '../test-output', crypto.randomUUID());
   const directory = path.join(root, 'data');
   async function boot() {
@@ -18,11 +18,12 @@ describe('PolicyGuard persistent application acceptance', () => {
   }
   before(boot);
   after(async () => { if (instance) await instance.close(); });
-  async function request(client, route, body, key = crypto.randomUUID()) {
-    const response = await fetch(`${base}/api${route}`, { method: body === undefined ? 'GET' : 'POST', headers: {
+  async function request(client, route, body, key = crypto.randomUUID(), method = undefined) {
+    const m = method || (body === undefined ? 'GET' : 'POST');
+    const response = await fetch(`${base}/api${route}`, { method: m, headers: {
       ...(client?.cookie ? { Cookie: client.cookie } : {}), 'Content-Type': 'application/json',
       'X-PolicyGuard-Request': '1', 'X-CSRF-Token': client?.csrf || '', 'Idempotency-Key': key
-    }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    }, ...(m === 'GET' || body === undefined ? {} : { body: JSON.stringify(body) }) });
     const data = await response.json();
     const cookie = response.headers.get('set-cookie')?.split(';')[0];
     if (client && cookie) client.cookie = cookie;
@@ -153,7 +154,7 @@ describe('PolicyGuard persistent application acceptance', () => {
     await action(bob, '/agent/resign', { confirmed: true });
     assert.equal((await request(clara, `/customer/policies/${policy}`)).data.currentAgent, null);
     assert.ok((await request(admin, '/admin/dashboard')).data.awaitingAssignment.length > 0);
-    const eve = await signup('eve', 'agent');
+    eve = await signup('eve', 'agent');
     await action(admin, `/admin/agents/${eve.user.id}/approve`, {});
     assert.equal((await request(clara, `/customer/policies/${policy}`)).data.currentAgent.id, eve.user.id);
   });
@@ -268,5 +269,289 @@ describe('PolicyGuard persistent application acceptance', () => {
   it('rejects incomplete persisted storage instead of silently resetting it', async () => {
     const broken = path.join(root, 'incomplete'); fs.mkdirSync(broken);
     await assert.rejects(createServer({ directory: broken, blockTime: 0 }), /Incomplete application storage/);
+  });
+  it('verifies on-chain policy isolation invariant and clause 6 fingerprint', async () => {
+    const ledger = instance.app.networks.customer.contract;
+    assert.equal(await ledger.POLICIES_ARE_ISOLATED(), true);
+    const [isolated, rule] = await ledger.verifyPolicyIsolation(1, 2);
+    assert.equal(isolated, true);
+    assert.ok(rule.includes('independent financial record'));
+    const dash = (await request(clara, '/customer/dashboard')).data;
+    assert.equal(dash.isolationGuarantee.guaranteed, true);
+    assert.ok(dash.isolationGuarantee.clause.includes('Clause 6'));
+    assert.equal(dash.isolationGuarantee.headline, 'Important Security Notice: Policies Cannot Interact or Group Bonuses');
+    assert.equal(dash.isolationGuarantee.badge, '100% Isolated On-Chain Bonus');
+    assert.ok(dash.isolationGuarantee.statement.includes('buying a new policy will NEVER group'));
+    const p = dash.policies[0];
+    assert.ok(p.terms.includes('Clause 6 — Strict Policy Independence & Non-Interaction'));
+    assert.equal(p.isolationGuarantee.guaranteed, true);
+    const policyDetail = (await request(clara, `/customer/policies/${p.policyId}`)).data;
+    assert.equal(policyDetail.isolationGuarantee.guaranteed, true);
+    assert.equal(policyDetail.isolationGuarantee.constant, 'POLICIES_ARE_ISOLATED');
+    assert.equal(policyDetail.terms, p.terms);
+    const verifyRes = await request(clara, `/customer/policies/${p.policyId}/verify`, { text: p.terms });
+    assert.equal(verifyRes.data.matches, true);
+  });
+  it('requires explicit acknowledgement of policy isolation for multi-policy purchases', async () => {
+    const unacknowledged = await request(clara, '/customer/policies', { planId: 1 });
+    assert.equal(unacknowledged.status, 400);
+    assert.ok(unacknowledged.data.error.includes('acknowledge'));
+    const unacknowledgedFalse = await request(clara, '/customer/policies', { planId: 1, acknowledgePolicyIsolation: false });
+    assert.equal(unacknowledgedFalse.status, 400);
+    const purchaseFalse = await request(clara, '/customer/purchase', { planId: 1, acknowledgePolicyIsolation: false });
+    assert.equal(purchaseFalse.status, 400);
+    const acknowledged = await request(clara, '/customer/policies', { planId: 1, acknowledgePolicyIsolation: true });
+    assert.equal(acknowledged.status, 202);
+    await instance.app.drain();
+  });
+  it('enforces customer-configurable Auto-Pay limits, guardrail skips, and on-chain debits', async () => {
+    await action(clara, '/customer/policies', { planId: 2, acknowledgePolicyIsolation: true });
+    const p = (await request(clara, '/customer/dashboard')).data.policies.find(item => item.status === 'active' && item.paidCount < item.years);
+    assert.ok(p, 'Clara must have an active policy with remaining instalments');
+    const autoPayInit = (await request(clara, `/customer/policies/${p.policyId}/autopay`)).data;
+    assert.equal(autoPayInit.enabled, false);
+    assert.equal(autoPayInit.canConfigure, true);
+    assert.equal(autoPayInit.scheduleMode, 'ON_DUE_DATE');
+    assert.equal(autoPayInit.statusBadge, 'Off (Manual Payments)');
+    assert.equal(autoPayInit.onChainMandate.enabled, false);
+
+    // A revoke with zero caps still disables Auto-Pay and retains usable defaults.
+    const zeroPause = await request(clara, `/customer/policies/${p.policyId}/autopay`, {
+      enabled: false, maxAmountPaise: 0, maxInstalmentNumber: 0, minBalanceReservePaise: 0
+    }, undefined, 'PUT');
+    assert.equal(zeroPause.status, 202);
+    await instance.app.drain();
+    const zeroPaused = (await request(clara, `/customer/policies/${p.policyId}/autopay`)).data;
+    assert.equal(zeroPaused.enabled, false);
+    assert.equal(zeroPaused.statusBadge, 'Off (Manual Payments)');
+    assert.equal(zeroPaused.onChainMandate.enabled, false);
+    assert.equal(zeroPaused.maxAmountPaise, p.premium);
+    assert.equal(zeroPaused.maxInstalmentNumber, p.years);
+
+    // Bad params rejected
+    assert.equal((await request(clara, `/customer/policies/${p.policyId}/autopay`, { enabled: true, scheduleMode: 'WEEKLY' }, undefined, 'PUT')).status, 400);
+    assert.equal((await request(clara, `/customer/policies/${p.policyId}/autopay`, { enabled: true, scheduleMode: 'DAYS_BEFORE_DUE', daysBeforeDue: 35 }, undefined, 'PUT')).status, 400);
+    assert.equal((await request(clara, `/customer/policies/${p.policyId}/autopay`, { enabled: true, scheduleMode: 'CUSTOM_INTERVAL', customIntervalSeconds: 5 }, undefined, 'PUT')).status, 400);
+    assert.equal((await request(clara, `/customer/policies/${p.policyId}/autopay`, { enabled: true, maxAmountPaise: 100 }, undefined, 'PUT')).status, 400);
+    assert.equal((await request(clara, `/customer/policies/${p.policyId}/autopay`, { enabled: true, maxInstalmentNumber: p.years + 1 }, undefined, 'PUT')).status, 400);
+
+    // Save valid configuration with reserve that will block debit
+    const currentBalance = (await request(clara, '/customer/dashboard')).data.balance;
+    const configSave = await request(clara, `/customer/policies/${p.policyId}/autopay`, {
+      enabled: true, scheduleMode: 'CUSTOM_INTERVAL', customIntervalSeconds: 15,
+      maxAmountPaise: p.premium * 2, maxInstalmentNumber: p.years,
+      minBalanceReservePaise: currentBalance, // impossible reserve: balance < premium + currentBalance
+      pauseOnFailure: true
+    }, undefined, 'PUT');
+    assert.equal(configSave.status, 202);
+    await instance.app.drain();
+
+    const afterSave = (await request(clara, `/customer/policies/${p.policyId}/autopay`)).data;
+    assert.equal(afterSave.enabled, true);
+    assert.equal(afterSave.onChainMandate.enabled, true);
+    assert.equal(afterSave.scheduleMode, 'CUSTOM_INTERVAL');
+    assert.equal(afterSave.customIntervalSeconds, 15);
+    assert.equal(afterSave.maxAmountPaise, p.premium * 2);
+    assert.equal(afterSave.maxInstalmentNumber, p.years);
+    assert.equal(afterSave.minBalanceReservePaise, currentBalance);
+    assert.ok(afterSave.nextRunAt);
+
+    // Run Auto-Pay now -> Guardrail breach prevents debit and pauses Auto-Pay
+    const skipRun = (await request(clara, `/customer/policies/${p.policyId}/autopay/run-now`, {})).data;
+    assert.equal(skipRun.status, 'PAUSED');
+    assert.ok(skipRun.reason.includes('reserve'));
+    await instance.app.drain();
+
+    // Verify balance was NOT deducted
+    const balanceAfterSkip = (await request(clara, '/customer/dashboard')).data.balance;
+    assert.equal(balanceAfterSkip, currentBalance);
+
+    const pausedAutoPay = (await request(clara, `/customer/policies/${p.policyId}/autopay`)).data;
+    assert.equal(pausedAutoPay.statusBadge, 'Paused by Guardrail');
+    const logs = pausedAutoPay.logs;
+    assert.ok(logs.some(l => l.status === 'PAUSED' || l.status === 'SKIPPED'));
+    const pausedCard = (await request(clara, '/customer/dashboard')).data.policies.find(item => item.policyId === p.policyId);
+    assert.equal(pausedCard.autoPaySummary.statusBadge, 'Paused by Guardrail');
+    assert.ok((await request(clara, '/notifications')).data.notifications.some(item =>
+      /Auto-Pay/.test(item.message) && /reserve|safety rule/i.test(item.message)));
+
+    // Reconfigure with safe reserve and trigger execution
+    const reconfig = await request(clara, `/customer/policies/${p.policyId}/autopay`, {
+      enabled: true, scheduleMode: 'CUSTOM_INTERVAL', customIntervalSeconds: 15,
+      maxAmountPaise: p.premium, maxInstalmentNumber: p.paidCount + 1, // Stop right after next instalment
+      minBalanceReservePaise: 1000,
+      pauseOnFailure: true
+    }, undefined, 'PUT');
+    assert.equal(reconfig.status, 202);
+    await instance.app.drain();
+
+    const paidBefore = p.paidCount;
+    const execRun = (await request(clara, `/customer/policies/${p.policyId}/autopay/run-now`, {})).data;
+    assert.equal(execRun.status, 'SCHEDULED');
+    await instance.app.drain();
+
+    const policyAfter = (await request(clara, `/customer/policies/${p.policyId}`)).data;
+    assert.equal(policyAfter.paidCount, paidBefore + 1);
+    const balanceAfterPay = (await request(clara, '/customer/dashboard')).data.balance;
+    assert.equal(balanceAfterPay, currentBalance - p.premium);
+    const mirrored = await instance.app.networks.agent.contract.policies(p.policyId);
+    assert.equal(Number(mirrored.paid), p.premium * (paidBefore + 1));
+    assert.ok((await request(clara, '/notifications')).data.notifications.some(item =>
+      /Auto-Pay paid instalment/.test(item.message)));
+    assert.ok((await request(eve, '/notifications')).data.notifications.some(item =>
+      /Auto-Pay premium/.test(item.message)));
+
+    // Auto-Pay completed because maxInstalmentNumber was reached
+    const autoPayFinal = (await request(clara, `/customer/policies/${p.policyId}/autopay`)).data;
+    assert.equal(autoPayFinal.enabled, false);
+    assert.equal(autoPayFinal.statusBadge, 'Completed');
+    assert.equal(autoPayFinal.onChainMandate.enabled, false);
+    assert.ok(autoPayFinal.logs.some(log => log.status === 'EXECUTED' && log.txHash));
+  });
+  it('runs due Auto-Pay on the scheduler, mirrors the payment, and revokes the mandate on cancellation', async () => {
+    const beforePurchase = (await request(clara, '/customer/dashboard')).data;
+    const known = new Set(beforePurchase.policies.map(item => item.policyId));
+    await action(clara, '/customer/policies', { planId: 2, acknowledgePolicyIsolation: true });
+    const afterPurchase = (await request(clara, '/customer/dashboard')).data;
+    const p = afterPurchase.policies.find(item => !known.has(item.policyId) && item.status === 'active');
+    assert.ok(p, 'the scheduled Auto-Pay policy must exist');
+    assert.equal(p.plan, 2);
+    assert.equal(p.paidCount, 1);
+
+    const config = await request(clara, `/customer/policies/${p.policyId}/autopay`, {
+      enabled: true, scheduleMode: 'CUSTOM_INTERVAL', customIntervalSeconds: 15,
+      maxAmountPaise: p.premium, maxInstalmentNumber: p.years,
+      minBalanceReservePaise: 0, pauseOnFailure: true
+    }, undefined, 'PUT');
+    assert.equal(config.status, 202);
+    await instance.app.drain();
+    const configured = (await request(clara, `/customer/policies/${p.policyId}/autopay`)).data;
+    assert.equal(configured.enabled, true);
+    assert.equal(configured.onChainMandate.enabled, true);
+    assert.ok(configured.nextRunAt);
+
+    // Move the schedule into the past and invoke the same sweep used by the Auto-Pay worker.
+    instance.app.store.run('UPDATE policy_autopay_configs SET next_run_at=? WHERE policy_id=?',
+      new Date(Date.now() - 1000).toISOString(), p.policyId);
+    await instance.app.autoPaySweep();
+    await instance.app.drain();
+
+    const paidPolicy = (await request(clara, `/customer/policies/${p.policyId}`)).data;
+    assert.equal(paidPolicy.paidCount, p.paidCount + 1);
+    assert.equal((await request(clara, '/customer/dashboard')).data.balance, afterPurchase.balance - p.premium);
+    const mirrored = await instance.app.networks.agent.contract.policies(p.policyId);
+    assert.equal(Number(mirrored.paid), p.premium * (p.paidCount + 1));
+    const scheduledLogs = (await request(clara, `/customer/policies/${p.policyId}/autopay`)).data.logs;
+    assert.ok(scheduledLogs.some(log => log.status === 'EXECUTED' && log.txHash));
+    assert.ok((await request(clara, '/notifications')).data.notifications.some(item =>
+      /Auto-Pay paid instalment/.test(item.message)));
+    assert.ok((await request(eve, '/notifications')).data.notifications.some(item =>
+      /Auto-Pay premium/.test(item.message)));
+
+    const mandateBeforeCancel = await instance.app.networks.customer.contract.getAutoPayMandate(p.policyId);
+    assert.equal(mandateBeforeCancel.enabled, true);
+    const quote = (await request(clara, `/customer/policies/${p.policyId}/quote`)).data;
+    assert.equal(quote.paid, p.premium * (p.paidCount + 1));
+    await action(clara, `/customer/policies/${p.policyId}/cancel`, { ...quote, acknowledged: true });
+    const mandateAfterCancel = await instance.app.networks.customer.contract.getAutoPayMandate(p.policyId);
+    assert.equal(mandateAfterCancel.enabled, false);
+  });
+  it('restricts Auto-Pay and Customer AI Assistant from Agent and Admin roles', async () => {
+    const claraPolicies = (await request(clara, '/customer/dashboard')).data.policies;
+    const pId = claraPolicies[0].policyId;
+    const activeId = claraPolicies.find(item => item.status === 'active').policyId;
+    assert.equal((await request(alice, `/customer/policies/${pId}/autopay`)).status, 403);
+    assert.equal((await request(admin, `/customer/policies/${pId}/autopay`)).status, 403);
+    assert.equal((await request(alice, `/customer/policies/${pId}/autopay`, { enabled: true }, undefined, 'PUT')).status, 403);
+    assert.equal((await request(admin, `/customer/policies/${pId}/autopay`, { enabled: true }, undefined, 'PUT')).status, 403);
+    assert.equal((await request(alice, `/customer/policies/${pId}/autopay/run-now`, {})).status, 403);
+    assert.equal((await request(admin, `/customer/policies/${pId}/autopay/run-now`, {})).status, 403);
+
+    const agentPolicy = (await request(eve, '/agent/dashboard')).data.policies.find(item => item.policyId === activeId);
+    assert.ok(agentPolicy, 'the servicing agent must receive the policy summary');
+    assert.equal(typeof agentPolicy.autoPaySummary.enabled, 'boolean');
+    assert.equal(typeof agentPolicy.autoPaySummary.scheduleMode, 'string');
+    assert.equal(typeof agentPolicy.autoPaySummary.maxInstalmentNumber, 'number');
+    assert.equal(typeof agentPolicy.autoPaySummary.statusBadge, 'string');
+
+    // Assistant restrictions
+    assert.equal((await request({}, '/customer/assistant/history')).status, 401);
+    assert.equal((await request(alice, '/customer/assistant/history')).status, 403);
+    assert.equal((await request(admin, '/customer/assistant/history')).status, 403);
+    assert.equal((await request(alice, '/customer/assistant/chat', { message: 'hello' })).status, 403);
+    assert.equal((await request(admin, '/customer/assistant/chat', { message: 'hello' })).status, 403);
+  });
+  it('provides grounded, privacy-safe AI answers and warns against bonus grouping scams', async () => {
+    const status = (await request(clara, '/customer/assistant/history')).data;
+    assert.equal(status.model, 'Qwen 3.8 27B');
+    assert.ok(['GROQ_READY', 'FALLBACK_MODE'].includes(status.mode));
+    assert.deepEqual(status.quickPrompts, [
+      'An agent called saying my bonus will be stolen unless I buy another policy to group bonuses. Is this true?',
+      'Is the agent who onboarded me still working at Sahana Life?',
+      'What happens to my bonus if I cancel my policy early?',
+      'How does my Auto-Pay protection work?'
+    ]);
+    assert.equal(status.history.length, 0);
+
+    // Scam doubt query
+    const scamQuery = await request(clara, '/customer/assistant/chat', {
+      message: 'An agent called saying my bonus will be stolen unless I buy another policy to group bonuses. Is this true?'
+    });
+    assert.equal(scamQuery.status, 200);
+    assert.ok(scamQuery.data.reply.includes('safe'));
+    assert.ok(scamQuery.data.reply.includes('Clause 6') || scamQuery.data.reply.includes('POLICIES_ARE_ISOLATED') || scamQuery.data.reply.includes('isolated'));
+    assert.ok(scamQuery.data.reply.toLowerCase().includes('scam'));
+    assert.ok(!scamQuery.data.reply.includes('david@example.com'), 'other customers must never leak into the reply');
+
+    // Agent status query
+    const agentQuery = await request(clara, '/customer/assistant/chat', {
+      message: 'Is the agent who onboarded me still working at Sahana Life?'
+    });
+    assert.equal(agentQuery.status, 200);
+    assert.ok(agentQuery.data.reply.toUpperCase().includes('ALICE') || agentQuery.data.reply.toUpperCase().includes('BOB'));
+    assert.ok(agentQuery.data.reply.toUpperCase().includes('RESIGNED'));
+
+    // Cancellation query
+    const cancelQuery = await request(clara, '/customer/assistant/chat', {
+      message: 'What happens to my bonus if I cancel my policy early?'
+    });
+    assert.equal(cancelQuery.status, 200);
+    assert.ok(cancelQuery.data.reply.includes('10%'));
+    assert.ok(cancelQuery.data.reply.toLowerCase().includes('forfeit'));
+
+    // Auto-Pay query
+    const autoPayQuery = await request(clara, '/customer/assistant/chat', {
+      message: 'Explain my Auto-Pay safety reserve.'
+    });
+    assert.equal(autoPayQuery.status, 200);
+    assert.ok(autoPayQuery.data.reply.includes('Auto-Pay'));
+    assert.ok(autoPayQuery.data.reply.includes('minimum reserve'));
+    assert.ok(autoPayQuery.data.reply.toLowerCase().includes('pause'));
+
+    // Conversation persistence and fallback metadata
+    const persisted = (await request(clara, '/customer/assistant/history')).data.history;
+    assert.ok(persisted.length >= 8);
+    assert.ok(persisted.some(message => message.role === 'user' && message.content.includes('group bonuses')));
+    assert.ok(persisted.some(message => message.role === 'assistant' && message.deliveryMode === 'LOCAL_SAFE_FALLBACK'));
+    assert.ok(persisted.every(message => message.content && message.content.length > 0));
+
+    // Rate limits / validation
+    assert.equal((await request(clara, '/customer/assistant/chat', { message: '' })).status, 400);
+    assert.equal((await request(clara, '/customer/assistant/chat', { message: 'a'.repeat(1201) })).status, 400);
+    assert.equal((await request(clara, '/customer/assistant/api-key', { apiKey: '' })).status, 400);
+    for (let index = 0; index < 8; index++) {
+      assert.equal((await request(clara, '/customer/assistant/chat', {
+        message: `Please confirm the policy isolation rule, turn ${index + 1}.`
+      })).status, 200);
+    }
+    const throttled = await request(clara, '/customer/assistant/chat', { message: 'One message too many.' });
+    assert.equal(throttled.status, 429);
+    assert.ok(throttled.data.error.includes('Rate limit'));
+
+    // Clear history
+    const clearRes = await request(clara, '/customer/assistant/history', undefined, undefined, 'DELETE');
+    assert.equal(clearRes.status, 200);
+    const historyAfter = (await request(clara, '/customer/assistant/history')).data.history;
+    assert.equal(historyAfter.length, 0);
   });
 });

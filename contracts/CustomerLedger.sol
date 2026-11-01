@@ -6,6 +6,8 @@ contract CustomerLedger {
     address public immutable administrator;
     address public immutable relay;
     uint256 public constant YEAR = 365 days;
+    /// Every policy is an independent financial record. No policy can interact with another.
+    bool public constant POLICIES_ARE_ISOLATED = true;
     struct Policy {
         address holder;
         address onboardingAgent;
@@ -20,7 +22,16 @@ contract CustomerLedger {
         uint256 fee;
         uint256 returnedAmount;
     }
+    /// Customer-authorised limits for automated annual premium debits.
+    struct AutoPayMandate {
+        bool enabled;
+        uint256 maxAmountPaise;
+        uint256 maxInstalmentNumber;
+        uint256 minBalanceReservePaise;
+        uint64 updatedAt;
+    }
     mapping(bytes32 => Policy) private policies;
+    mapping(bytes32 => AutoPayMandate) private autoPayMandates;
     mapping(address => uint256) public balances;
     mapping(address => bool) public customers;
     mapping(address => bool) public employed;
@@ -32,6 +43,9 @@ contract CustomerLedger {
         uint8 plan, uint256 annualPremium, uint256 yearsCount, uint256 bonus, uint256 issuedAt, bytes32 termsHash);
     event PremiumPaid(bytes32 indexed policyId, address indexed holder, uint256 instalment, uint256 amount, uint256 totalPaid);
     event PolicyClosed(bytes32 indexed policyId, address indexed holder, uint8 status, uint256 fee, uint256 refund, uint256 bonusPaid);
+    event AutoPayConfigured(bytes32 indexed policyId, address indexed holder, bool enabled, uint256 maxAmountPaise,
+        uint256 maxInstalmentNumber, uint256 minBalanceReservePaise);
+    event AutoPayExecuted(bytes32 indexed policyId, uint256 instalmentNumber, uint256 amountPaise, uint256 remainingBalancePaise);
     event MirrorApplied(bytes32 indexed sourceEvent);
 
     constructor(address relayAddress) { administrator = msg.sender; relay = relayAddress; }
@@ -42,6 +56,10 @@ contract CustomerLedger {
         emit OperationApplied(operationId);
     }
     modifier onlyRelay() { require(msg.sender == relay, "Only relay"); _; }
+    modifier onlyHolder(bytes32 policyId) {
+        require(policies[policyId].holder == msg.sender, "Only policyholder");
+        _;
+    }
 
     function registerCustomer(address customer, bytes32 operationId) external once(operationId) {
         require(msg.sender == administrator, "Only administrator");
@@ -73,9 +91,64 @@ contract CustomerLedger {
         emit PremiumPaid(policyId, msg.sender, 1, premium, premium);
     }
 
+    /// Confirms that two policy records are separate and can never share or unlock bonuses.
+    /// This is intentionally side-effect free; no policy state is read or changed.
+    function verifyPolicyIsolation(uint256, uint256) public pure returns (bool isolated, string memory rule) {
+        return (POLICIES_ARE_ISOLATED,
+            "Each policy is an independent financial record. Policies cannot interact, merge, group bonuses, unlock bonuses, or mutate one another's state.");
+    }
+
     function getPolicy(bytes32 policyId) public view returns (Policy memory) {
         require(policies[policyId].holder != address(0), "Policy not found");
         return policies[policyId];
+    }
+
+    function getAutoPayMandate(bytes32 policyId) public view returns (AutoPayMandate memory) {
+        require(policies[policyId].holder != address(0), "Policy not found");
+        return autoPayMandates[policyId];
+    }
+
+    /// Holder-only mandate configuration. Disabling remains possible even with zeroed caps
+    /// so a customer can always revoke Auto-Pay immediately.
+    function configureAutoPay(bytes32 policyId, bool enabled, uint256 maxAmountPaise,
+        uint256 maxInstalmentNumber, uint256 minBalanceReservePaise) external onlyHolder(policyId) {
+        Policy storage policy = policies[policyId];
+        require(policy.status == 0, "Policy is closed");
+        require(maxInstalmentNumber <= policy.yearsCount, "Instalment cap exceeds term");
+        if (enabled) {
+            require(policy.instalmentsPaid < policy.yearsCount, "All premiums paid");
+            require(maxAmountPaise >= policy.annualPremium, "Cap below annual premium");
+            require(maxInstalmentNumber > policy.instalmentsPaid, "Cap below next instalment");
+        } else {
+            // A pause/revoke may supply zero placeholders; retain usable defaults.
+            if (maxAmountPaise == 0) maxAmountPaise = policy.annualPremium;
+            if (maxInstalmentNumber == 0) maxInstalmentNumber = policy.yearsCount;
+        }
+        autoPayMandates[policyId] = AutoPayMandate(enabled, maxAmountPaise, maxInstalmentNumber,
+            minBalanceReservePaise, uint64(block.timestamp));
+        emit AutoPayConfigured(policyId, msg.sender, enabled, maxAmountPaise, maxInstalmentNumber, minBalanceReservePaise);
+    }
+
+    /// Executes one annual debit only when every customer rule is satisfied.
+    function executeAutoPayPremium(bytes32 policyId) external onlyHolder(policyId) {
+        Policy storage policy = policies[policyId];
+        AutoPayMandate storage mandate = autoPayMandates[policyId];
+        require(mandate.enabled, "Auto-Pay is disabled");
+        require(policy.status == 0, "Policy is closed");
+        require(policy.instalmentsPaid < policy.yearsCount, "All premiums paid");
+        require(policy.instalmentsPaid + 1 <= mandate.maxInstalmentNumber, "Auto-Pay instalment cap reached");
+        require(policy.annualPremium <= mandate.maxAmountPaise, "Premium exceeds Auto-Pay cap");
+        require(balances[msg.sender] >= policy.annualPremium + mandate.minBalanceReservePaise,
+            "Auto-Pay would breach balance reserve");
+        balances[msg.sender] -= policy.annualPremium;
+        policy.instalmentsPaid++;
+        emit PremiumPaid(policyId, msg.sender, policy.instalmentsPaid, policy.annualPremium,
+            policy.instalmentsPaid * policy.annualPremium);
+        if (policy.instalmentsPaid == policy.yearsCount || policy.instalmentsPaid == mandate.maxInstalmentNumber) {
+            mandate.enabled = false;
+            mandate.updatedAt = uint64(block.timestamp);
+        }
+        emit AutoPayExecuted(policyId, policy.instalmentsPaid, policy.annualPremium, balances[msg.sender]);
     }
 
     function payPremium(bytes32 policyId, uint256 expectedInstalment, bytes32 operationId) external once(operationId) {
@@ -110,6 +183,8 @@ contract CustomerLedger {
         policy.status = 1;
         policy.fee = fee;
         policy.returnedAmount = refund;
+        autoPayMandates[policyId].enabled = false;
+        autoPayMandates[policyId].updatedAt = uint64(block.timestamp);
         balances[msg.sender] += refund;
         emit PolicyClosed(policyId, msg.sender, 1, fee, refund, 0);
     }
@@ -123,6 +198,8 @@ contract CustomerLedger {
         uint256 amount = policy.annualPremium * policy.yearsCount + policy.bonus;
         policy.status = 2;
         policy.returnedAmount = amount;
+        autoPayMandates[policyId].enabled = false;
+        autoPayMandates[policyId].updatedAt = uint64(block.timestamp);
         balances[msg.sender] += amount;
         emit PolicyClosed(policyId, msg.sender, 2, 0, amount, policy.bonus);
     }

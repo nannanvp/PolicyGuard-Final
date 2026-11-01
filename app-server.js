@@ -50,8 +50,9 @@ async function createServer(options = {}) {
       }
       return user;
     }
-    if (method === 'POST' && request.headers['x-policyguard-request'] !== '1') fault(403, 'Same-origin application request required.');
-    if (method === 'POST' && !['/auth/login', '/auth/signup'].includes(route)) {
+    if (route.includes('/autopay') && user && user.role !== 'customer') fault(403, 'Auto-Pay settings can only be managed by the policyholder.');
+    if (['POST', 'PUT', 'DELETE'].includes(method) && request.headers['x-policyguard-request'] !== '1') fault(403, 'Same-origin application request required.');
+    if (['POST', 'PUT', 'DELETE'].includes(method) && !['/auth/login', '/auth/signup'].includes(route)) {
       if (!authentication) fault(401, 'Please sign in.');
       if (request.headers['x-csrf-token'] !== authentication.session.csrf) fault(403, 'Session verification failed. Reload and try again.');
     }
@@ -116,9 +117,56 @@ async function createServer(options = {}) {
     if (route === '/customer/dashboard' && method === 'GET') {
       await requireRole('customer');
       return { policies: await app.listPolicies(user), balance: Number(await networks.customer.contract.balances(user.address)),
-        registered: await networks.customer.contract.customers(user.address), support: { name: 'Sahana Life', email: 'support@sahana.example', phone: '+91 80000 00000' } };
+        registered: await networks.customer.contract.customers(user.address), isolationGuarantee: app.ISOLATION_GUARANTEE,
+        support: { name: 'Sahana Life', email: 'support@sahana.example', phone: '+91 80000 00000' } };
     }
-    if (route === '/customer/purchase' && method === 'POST') { await requireRole('customer'); return action('purchase', { planId: number(body.planId, 1, 3) }); }
+    if ((route === '/customer/purchase' || route === '/customer/policies') && method === 'POST') {
+      await requireRole('customer');
+      const existingPolicies = await app.listPolicies(user);
+      if (existingPolicies.length > 0) {
+        if (body.acknowledgePolicyIsolation === false || (route === '/customer/policies' && body.acknowledgePolicyIsolation !== true)) {
+          fault(400, 'Please acknowledge that policies cannot interact or group bonuses.');
+        }
+      }
+      return action('purchase', { planId: number(body.planId, 1, 3) });
+    }
+    if (route.startsWith('/customer/assistant')) {
+      await requireRole('customer');
+      if (route === '/customer/assistant/history' && method === 'GET') {
+        return { history: app.assistant.history(user), ...app.assistant.status() };
+      }
+      if (route === '/customer/assistant/history' && method === 'DELETE') {
+        return app.assistant.clearHistory(user);
+      }
+      if (route === '/customer/assistant/chat' && method === 'POST') {
+        if (!body || typeof body.message !== 'string') fault(400, 'Message is required.');
+        return app.assistant.chat(user, body.message);
+      }
+      if (route === '/customer/assistant/api-key' && method === 'POST') {
+        if (!body || !body.apiKey) fault(400, 'API key is required.');
+        return app.assistant.setApiKey(body.apiKey);
+      }
+      fault(404, 'Assistant endpoint not found.');
+    }
+    const autoPayMatch = /^\/customer\/policies\/(0x[a-fA-F0-9]{64})\/autopay(?:\/(run-now))?$/.exec(route);
+    if (autoPayMatch) {
+      await requireRole('customer');
+      const policyId = autoPayMatch[1];
+      const sub = autoPayMatch[2];
+      if (sub === 'run-now' && method === 'POST') {
+        const key = request.headers['idempotency-key'];
+        return app.runAutoPayNow(user, policyId, key);
+      }
+      if (!sub && method === 'GET') {
+        return app.autoPayDetails(policyId, user);
+      }
+      if (!sub && (method === 'PUT' || method === 'POST')) {
+        const key = request.headers['idempotency-key'];
+        context.status = 202;
+        return app.configureAutoPay(user, policyId, body, key);
+      }
+      fault(405, 'Method not allowed.');
+    }
     const policyMatch = /^\/customer\/policies\/(0x[a-fA-F0-9]{64})(?:\/(pay|quote|cancel|claim|verify))?$/.exec(route);
     if (policyMatch) {
       await requireRole('customer');
@@ -264,9 +312,9 @@ async function createServer(options = {}) {
           request.on('close', () => { clearInterval(heartbeat); streams.delete(response); app.events.off('employment', listener); });
           return;
         }
-        if (!['GET', 'POST'].includes(request.method)) fault(405, 'Method not allowed.');
+        if (!['GET', 'POST', 'PUT', 'DELETE'].includes(request.method)) fault(405, 'Method not allowed.');
         const context = {};
-        const result = await routes(request, response, url, request.method === 'POST' ? await readBody(request) : null, context);
+        const result = await routes(request, response, url, ['POST', 'PUT', 'DELETE'].includes(request.method) ? await readBody(request) : null, context);
         if (context.agentSensitive) {
           const authenticated = authenticate(request);
           if (!authenticated || (await app.employment(authenticated.user)).status !== 'employed') fault(403, 'Customer access has been removed.');
