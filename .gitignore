@@ -16,3 +16,4 @@ SAMPLE_ACCOUNTS.txt
 node-runtime/
 data/
 test-output/
+*-implementation.json

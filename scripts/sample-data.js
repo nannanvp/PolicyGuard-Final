@@ -3,27 +3,36 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { createApplication } = require('../lib/application');
 
-async function setupSamples(directory = process.env.POLICYGUARD_DATA || path.join(__dirname, '../data')) {
+async function setupSamples(directory = process.env.POLICYGUARD_DATA || path.join(__dirname, '../data'))
+{
   const app = await createApplication({ directory, autoStart: false });
-  try {
-    if (app.store.meta('samples') === 'complete') {
+  try
+  {
+    if (app.store.meta('samples') === 'complete')
+    {
       console.log('Sample setup is already complete. Existing accounts, passwords and policies were kept.');
       return { created: false };
     }
-    if (app.store.get("SELECT COUNT(*) n FROM users WHERE role<>'admin'").n) {
+    if (app.store.get("SELECT COUNT(*) n FROM users WHERE role<>'admin'").n)
+    {
       throw new Error('Sample setup only runs in an application with no customer or agent accounts. Existing data was kept. Use the normal sign-up screens instead.');
     }
     const password = `Sample-${crypto.randomBytes(8).toString('hex')}!`;
     const credentialPath = path.join(directory, 'SAMPLE_ACCOUNTS.txt');
-    fs.writeFileSync(credentialPath, `PolicyGuard fictional sample accounts\n\nCustomer portal\n  Username: sample_krishnan (Growth + Assurance)\n  Username: sample_meera (Long-Term)\n\nAgent portal\n  Username: sample_ananya (Krishnan's original agent)\n  Username: sample_vikram (Meera's original agent)\n\nPassword for all four sample accounts: ${password}\n\nAdministrator credentials: INITIAL_ADMIN.txt in the same folder.\nThese are fictional people and non-withdrawable test funds.\nDo not publish this file or the data directory.\n`, { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(credentialPath, `PolicyGuard fictional sample accounts\n\nCustomer portal\n  Username: sample_krishnan (Growth + Assurance)\n  Username: sample_meera (Long-Term)\n\nAgent portal\n  Username: sample_ananya (Krishnan's original agent)\n  Username: sample_vikram (Meera's original agent)\n\nAI Agents\n  ID: AI-SERVICER-ALPHA (AI Servicer Alpha, PolicyGuard-AI-v3.8)\n  ID: AI-CLAIMS-BETA (AI Claims Beta, PolicyGuard-AI-v3.8)\n\nBranch Managers\n  ID: MGR-ARJUN (Arjun Mehta)\n  ID: MGR-DIVYA (Divya Sharma)\n\nTie-Up Banking Partners\n  ID: HDFC-TIEUP-PARTNER (HDFC Tie-Up Partner, STRICT_ZERO_PII)\n\nPassword for all sample accounts: ${password}\n\nAdministrator credentials: INITIAL_ADMIN.txt in the same folder.\nThese are fictional people and non-withdrawable test funds.\nDo not publish this file or the data directory.\n`, { flag: 'wx', mode: 0o600 });
     const admin = app.store.get("SELECT * FROM users WHERE role='admin'");
-    async function action(user, kind, input, key) {
+    async function action(user, kind, input, key)
+    {
       const operationId = app.enqueue(user, kind, input, key);
       await app.drain();
       const operation = app.store.get('SELECT * FROM operations WHERE id=?', operationId);
-      if (operation.state !== 'synchronised') throw new Error(`Sample action ${kind} needs attention: ${operation.error || operation.state}`);
+      if (operation.state !== 'synchronised')
+      {
+        throw new Error(`Sample action ${kind} needs attention: ${operation.error || operation.state}`);
+      }
     }
-    async function account(username, role, name, phone) {
+    async function account(username, role, name, phone)
+    {
       return app.addUser({ username, role, name, phone, email: `${username}@sahana.example`, password });
     }
     const ananya = await account('sample_ananya', 'agent', 'Ananya Rao', '+91 80000 00001');
@@ -32,14 +41,33 @@ async function setupSamples(directory = process.env.POLICYGUARD_DATA || path.joi
     await action(admin, 'approve', { agentId: vikram.id }, 'sample-approve-vikram');
     const krishnan = await account('sample_krishnan', 'customer', 'R. Krishnan', '+91 80000 00003');
     const meera = await account('sample_meera', 'customer', 'Meera Raman', '+91 80000 00004');
-    for (const customer of [krishnan, meera]) await action(customer, 'register', {}, 'signup-credit');
+    for (const customer of [krishnan, meera])
+    {
+      await action(customer, 'register', {}, 'signup-credit');
+    }
     await action(krishnan, 'purchase', { planId: 2 }, 'sample-growth');
     await action(meera, 'purchase', { planId: 3 }, 'sample-long-term');
     await action(krishnan, 'purchase', { planId: 1 }, 'sample-assurance');
+    app.store.run("INSERT OR IGNORE INTO ai_agents VALUES(?,?,?,?,?)", 'AI-SERVICER-ALPHA', 'AI Servicer Alpha', 'PolicyGuard-AI-v3.8', 'active', 0);
+    app.store.run("INSERT OR IGNORE INTO ai_agents VALUES(?,?,?,?,?)", 'AI-CLAIMS-BETA', 'AI Claims Beta', 'PolicyGuard-AI-v3.8', 'active', 0);
+    app.store.run("INSERT OR IGNORE INTO managers VALUES(?,?,?,?,?,?,?,?,?,?,?)", 'MGR-ARJUN', 'Arjun Mehta', null, 'NONE', null, 90, 0, null, null, 0, '[]');
+    app.store.run("INSERT OR IGNORE INTO managers VALUES(?,?,?,?,?,?,?,?,?,?,?)", 'MGR-DIVYA', 'Divya Sharma', null, 'NONE', null, 90, 0, null, null, 0, '[]');
+    app.store.run("INSERT OR IGNORE INTO partner_banks VALUES(?,?,?,?)", 'HDFC-TIEUP-PARTNER', 'HDFC Tie-Up Partner', 'STRICT_ZERO_PII', 0);
     app.store.meta('samples', 'complete');
-    console.log(`Sample setup complete: two employed agents, two customers and three policies.\nPrivate login details: ${credentialPath}\nRun START_POLICYGUARD.cmd to open the application.`);
+    console.log(`Sample setup complete: two employed agents, two customers, three policies, two AI agents, two managers, and one tie-up partner bank.\nPrivate login details: ${credentialPath}\nRun START_POLICYGUARD.cmd to open the application.`);
     return { created: true };
-  } finally { await app.close(); }
+  }
+  finally
+  {
+    await app.close();
+  }
 }
-if (require.main === module) setupSamples().catch(error => { console.error(error.message); process.exitCode = 1; });
+if (require.main === module)
+{
+  setupSamples().catch(error =>
+  {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
 module.exports = { setupSamples };

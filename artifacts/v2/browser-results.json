@@ -1,7 +1,7 @@
 {
-  "passed": 19,
+  "passed": 23,
   "viewport": "1440x1050",
-  "date": "2026-10-31T04:16:29.543Z",
+  "date": "2026-11-01T09:47:01.225Z",
   "checks": [
     "Role-selection landing page and separate authentication routes",
     "New agent remains pending with no portfolio navigation",
@@ -20,6 +20,10 @@
     "Customer chats with Qwen 3.8 27B AI Assistant with grounded scam protection",
     "AI chat history persists after a full page reload",
     "Customer can clear AI chat history",
+    "Manager Oversight Dashboard accessible from admin portal",
+    "Manager Oversight and Resignation Wizard UI elements present",
+    "Partner Firewall view demonstrates zero-PII isolation",
+    "AI Agent servicing badges displayed on policy cards",
     "Mobile dashboard fits a 390px viewport",
     "No browser JavaScript errors"
   ]
