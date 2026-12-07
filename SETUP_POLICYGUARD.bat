@@ -12,7 +12,7 @@ exit /b %POLICYGUARD_SETUP_RESULT%
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$repo = 'nannanvp/PolicyGuard'
+$repo = 'nannanvp/PolicyGuard-Final'
 $installRoot = if ($env:POLICYGUARD_INSTALL_ROOT) { [IO.Path]::GetFullPath($env:POLICYGUARD_INSTALL_ROOT) } else { Join-Path $env:LOCALAPPDATA 'PolicyGuard' }
 $appRoot = Join-Path $installRoot 'app'
 $workRoot = Join-Path $installRoot 'downloads'
@@ -70,7 +70,7 @@ try {
         Download-File "https://codeload.github.com/$repo/zip/$revision" $zipPath
         $unpack = Join-Path $workRoot ('source-' + [Guid]::NewGuid().ToString('N'))
         Expand-CheckedZip $zipPath $unpack
-        $source = Join-Path $unpack "PolicyGuard-$revision"
+        $source = Join-Path $unpack "PolicyGuard-Final-$revision"
         foreach ($required in @('package.json','package-lock.json','app-server.js','scripts/launch-local.js','contracts/CustomerLedger.sol','contracts/AgentLedger.sol')) {
             if (!(Test-Path -LiteralPath (Join-Path $source $required))) { throw "Downloaded project is missing $required" }
         }
