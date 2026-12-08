@@ -44,6 +44,7 @@ The generated sample password is in **`data/SAMPLE_ACCOUNTS.txt`**. These people
 - Administrator approval/rejection, employed-agent portfolios, authoritative resignation and automatic reassignment, including an awaiting-replacement state.
 - Immutable issued terms; sequential annual premiums; cancellation quotes, exact fees and refunds; maturity eligibility and one-time settlement.
 - Customer dashboards, maturity countdowns, original/current agent contacts, read-only agent dashboards, notifications and exact-document fingerprint verification.
+- Voice-guided plan and field-agent verification: browser voiceover on the plan page and the final purchase instructions, a fictional 1,000-agent registry with complaint histories and safe/unsafe advice, and persistent customer complaint filing for scam-affected customers. Regenerate the registry with `node scripts/generate-agents.js`.
 - Two Ethereum chains with separate persistent databases and a two-second mining interval. A persistent, idempotent local relay links customer activity and agent employment/assignments.
 - Real block and receipt inspection, previous/current/next navigation, transaction decoding, cross-chain references and recorded-link integrity checks.
 - Responsive emerald/ivory interfaces with operation progress, confirmations, loading, empty and error states.
@@ -89,7 +90,9 @@ The API/contract suite uses only the installed application dependencies. Browser
 | `lib/network.js` | Solidity compilation, persistent chains and link checks |
 | `contracts/CustomerLedger.sol` | Customer credit, immutable terms, payments and settlement |
 | `contracts/AgentLedger.sol` | Employment, servicing assignments and mirrored financial summaries |
-| `public/portal.*` | Plain-JavaScript application interface |
+| `public/portal.*` | Plain-JavaScript application interface, voiceover and agent verification |
+| `public/agents.json` | Fictional 1,000-agent field registry used by the verification box |
+| `scripts/generate-agents.js` | Deterministic generator for the field-agent registry |
 | `scripts/sample-data.js` | Optional non-destructive fictional account setup |
 | `data/` | Private application state; back up as one unit while stopped |
 | Earlier prototype | Preserved in the original development workspace; omitted from the public repository |

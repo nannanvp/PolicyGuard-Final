@@ -278,6 +278,43 @@ async function createServer(options = {})
       return { plans: PLANS };
     }
 
+    if (route === '/customer/agent-complaints' && method === 'POST')
+    {
+      await requireRole('customer');
+      const agentId = String(body.agentId || '').trim().toUpperCase();
+      const agentName = String(body.agentName || '').trim();
+      const category = String(body.category || '').trim();
+      const details = String(body.details || '').trim();
+      if (!/^PG-\d{4}$/.test(agentId))
+      {
+        fault(400, 'Choose a valid field-agent record from the verification registry.');
+      }
+      if (agentName.length < 2 || agentName.length > 120 || category.length < 2 || category.length > 120)
+      {
+        fault(400, 'Enter the agent name and a complaint category.');
+      }
+      if (details.length < 10 || details.length > 2000)
+      {
+        fault(400, 'Describe what happened in 10–2,000 characters.');
+      }
+      const reference = `CMP-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+      store.run('INSERT INTO agent_complaints(reference,user_id,agent_record_id,agent_name,category,details,status,created_at) VALUES(?,?,?,?,?,?,?,?)',
+        reference, user.id, agentId, agentName, category, details, 'RECEIVED', new Date().toISOString());
+      return {
+        reference,
+        status: 'RECEIVED',
+        message: 'Your complaint is recorded and queued for review. PolicyGuard will preserve it for referral to the insurer and the authorities.'
+      };
+    }
+
+    if (route === '/customer/agent-complaints' && method === 'GET')
+    {
+      await requireRole('customer');
+      return {
+        complaints: store.all('SELECT reference,agent_record_id AS agentId,agent_name AS agentName,category,details,status,created_at AS createdAt FROM agent_complaints WHERE user_id=? ORDER BY id DESC', user.id)
+      };
+    }
+
     if (route === '/customer/dashboard' && method === 'GET')
     {
       await requireRole('customer');
@@ -822,7 +859,7 @@ async function createServer(options = {})
         send(response, context.status || 200, result);
         return;
       }
-      const assets = { '/portal.js': ['portal.js', 'text/javascript'], '/portal.css': ['portal.css', 'text/css'] };
+      const assets = { '/portal.js': ['portal.js', 'text/javascript'], '/portal.css': ['portal.css', 'text/css'], '/agents.json': ['agents.json', 'application/json'] };
       if (request.method !== 'GET')
       {
         fault(405, 'Method not allowed.');
