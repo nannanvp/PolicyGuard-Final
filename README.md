@@ -6,7 +6,7 @@ The project addresses the supplied scam scenario by making original policy terms
 
 ## One-file setup for your teammate (Windows)
 
-**Download [SETUP_POLICYGUARD.bat](https://raw.githubusercontent.com/nannanvp/PolicyGuard/main/SETUP_POLICYGUARD.bat), save it as a `.bat` file, and double-click it.** No Git, GitHub login, Node.js installation or administrator access is required. Windows 10/11, 64-bit, and an internet connection for first setup are required.
+**Download [SETUP_POLICYGUARD.bat](https://raw.githubusercontent.com/nannanvp/PolicyGuard-Final/main/SETUP_POLICYGUARD.bat), save it as a `.bat` file, and double-click it.** No Git, GitHub login, Node.js installation or administrator access is required. Windows 10/11, 64-bit, and an internet connection for first setup are required.
 
 The setup downloads this public repository, installs a private Node.js 24 runtime after verifying its official SHA-256 checksum, installs the locked dependencies, and prepares the same fictional customer/agent portfolios. It opens the website and creates a **PolicyGuard** desktop shortcut for future use. The **PolicyGuard Login Details** shortcut opens the fresh sample passwords generated on that laptop.
 

@@ -4,13 +4,13 @@
 
 Send **SETUP_POLICYGUARD.bat**. It is a self-contained Windows installer/launcher available at:
 
-https://raw.githubusercontent.com/nannanvp/PolicyGuard/main/SETUP_POLICYGUARD.bat
+https://raw.githubusercontent.com/nannanvp/PolicyGuard-Final/main/SETUP_POLICYGUARD.bat
 
 On GitHub, open `SETUP_POLICYGUARD.bat` and use **Download raw file**. If the browser displays its text, save that raw text with the exact filename `SETUP_POLICYGUARD.bat`, not `.bat.txt` or an HTML page. Double-click it. A normal Windows PowerShell process handles setup; the file does not change the machine's permanent PowerShell execution policy.
 
 ## First run
 
-1. Download a snapshot of `nannanvp/PolicyGuard` at a recorded Git commit. No Git installation or GitHub sign-in is needed.
+1. Download a snapshot of `nannanvp/PolicyGuard-Final` at a recorded Git commit. No Git installation or GitHub sign-in is needed.
 2. Download the current Windows Node.js **24.x** portable runtime from `nodejs.org`. Check its SHA-256 hash against Node's published checksum before running it. Windows x64 and ARM64 downloads are selected according to the operating-system architecture.
 3. Install the precise dependencies in `package-lock.json` with `npm ci`. Node and npm live inside this installation; system-wide Node and PATH settings are not changed.
 4. Initialise two persistent Ethereum chains, an administrator, two employed agents, two customers and three policies. Passwords and blockchain signing keys are newly generated on this laptop.

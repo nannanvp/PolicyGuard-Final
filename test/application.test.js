@@ -704,4 +704,55 @@ describe('PolicyGuard persistent application acceptance', () =>
     assert.equal(view.premium, undefined);
     assert.equal(view.email, undefined);
   });
+  it('ships a deterministic 1,000-agent registry with the project agents clear', () =>
+  {
+    const registry = JSON.parse(fs.readFileSync(path.join(__dirname, '../public/agents.json'), 'utf8'));
+    assert.equal(registry.agents.length, 1000);
+    assert.equal(new Set(registry.agents.map(agent => agent.id)).size, 1000);
+    assert.equal(new Set(registry.agents.map(agent => agent.name)).size, 1000);
+    assert.equal(registry.summary.clear, 992);
+    assert.equal(registry.summary.flagged, 3);
+    assert.equal(registry.summary.underReview, 5);
+    const ananya = registry.agents.find(agent => agent.id === 'PG-0001');
+    const vikram = registry.agents.find(agent => agent.id === 'PG-0002');
+    const fraud = registry.agents.find(agent => agent.id === 'PG-0042');
+    assert.equal(ananya.name, 'Ananya Rao');
+    assert.equal(vikram.name, 'Vikram Shah');
+    assert.equal(ananya.status, 'CLEAR');
+    assert.equal(vikram.status, 'CLEAR');
+    assert.equal(ananya.projectAgent, true);
+    assert.equal(vikram.projectAgent, true);
+    assert.equal(fraud.status, 'FLAGGED');
+    assert.equal(fraud.complaintCount, 7);
+  });
+  it('validates, records and lists field-agent complaints for customers', async () =>
+  {
+    const invalidId = await request(clara, '/customer/agent-complaints', { agentId: 'PG-0000', agentName: 'Ananya Rao', category: 'Other concern', details: 'A sufficiently detailed complaint body.' });
+    assert.equal(invalidId.status, 400);
+    const mismatch = await request(clara, '/customer/agent-complaints', { agentId: 'PG-0042', agentName: 'Ananya Rao', category: 'Other concern', details: 'A sufficiently detailed complaint body.' });
+    assert.equal(mismatch.status, 400);
+    const badCategory = await request(clara, '/customer/agent-complaints', { agentId: 'PG-0042', agentName: 'Rakesh Deshmukh', category: 'Made up category', details: 'A sufficiently detailed complaint body.' });
+    assert.equal(badCategory.status, 400);
+    const filed = await request(clara, '/customer/agent-complaints', { agentId: 'PG-0042', agentName: 'Rakesh Deshmukh', category: 'Fake bonus claim / advance fee', details: 'The agent demanded a processing fee to release a bonus that did not exist.' });
+    assert.equal(filed.status, 200, JSON.stringify(filed.data));
+    assert.match(filed.data.reference, /^CMP-\d{8}-[A-F0-9]{6}$/);
+    const listed = await request(clara, '/customer/agent-complaints');
+    assert.equal(listed.status, 200);
+    assert.ok(listed.data.complaints.some(item => item.reference === filed.data.reference && item.agentId === 'PG-0042'));
+    const anonymous = await request({}, '/customer/agent-complaints', { agentId: 'PG-0042', agentName: 'Rakesh Deshmukh', category: 'Other concern', details: 'Anonymous complaints must be rejected.' });
+    assert.ok([401, 403].includes(anonymous.status));
+  });
+  it('rejects purchases tied to flagged, under-review or unknown field agents', async () =>
+  {
+    const flagged = await request(clara, '/customer/policies', { planId: 1, acknowledgePolicyIsolation: true, visitedAgentId: 'PG-0042' });
+    assert.equal(flagged.status, 403);
+    assert.match(flagged.data.error, /flagged|office/i);
+    const review = await request(clara, '/customer/policies', { planId: 1, acknowledgePolicyIsolation: true, visitedAgentId: 'PG-0144' });
+    assert.equal(review.status, 403);
+    const unknown = await request(clara, '/customer/policies', { planId: 1, acknowledgePolicyIsolation: true, visitedAgentId: 'PG-0000' });
+    assert.equal(unknown.status, 400);
+    const clear = await request(clara, '/customer/policies', { planId: 1, acknowledgePolicyIsolation: true, visitedAgentId: 'PG-0001' });
+    assert.equal(clear.status, 202, JSON.stringify(clear.data));
+    await instance.app.drain();
+  });
 });

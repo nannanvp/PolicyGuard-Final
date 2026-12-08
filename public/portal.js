@@ -77,7 +77,7 @@ function primeVoices()
 
 function splitForSpeech(text)
 {
-  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  const clean = String(text || '').replace(/₹\s*/g, 'rupees ').replace(/\s+/g, ' ').trim();
   if (!clean)
   {
     return [];
@@ -149,6 +149,7 @@ function startVoiceover(title, sections)
     token,
     playing: speechAvailable() && !state.voiceoverMuted,
     paused: false,
+    blocked: false,
     finished: false,
     current: '',
     unsupported: !speechAvailable()
@@ -229,6 +230,15 @@ function speakVoiceChunk(token)
     {
       return;
     }
+    if (event.error === 'not-allowed' || event.error === 'NotAllowedError')
+    {
+      state.voiceover.blocked = true;
+      state.voiceover.playing = false;
+      state.voiceover.paused = true;
+      state.voiceover.current = 'Your browser blocked automatic speech. Press “Play voiceover” to listen.';
+      updateVoiceoverDock();
+      return;
+    }
     state.voiceover.index++;
     if (state.voiceover.index >= state.voiceover.chunks.length)
     {
@@ -294,6 +304,16 @@ function resumeVoiceover()
     toggleVoiceoverMute();
     return;
   }
+  if (voiceover.blocked)
+  {
+    voiceover.blocked = false;
+    voiceover.paused = false;
+    voiceover.playing = true;
+    voiceover.token = ++voiceToken;
+    updateVoiceoverDock();
+    speakVoiceChunk(voiceover.token);
+    return;
+  }
   if (speechAvailable())
   {
     window.speechSynthesis.resume();
@@ -344,6 +364,7 @@ function toggleVoiceoverMute()
       voiceover.index = 0;
     }
     voiceover.finished = false;
+    voiceover.blocked = false;
     voiceover.playing = true;
     voiceover.paused = false;
     voiceover.token = ++voiceToken;
@@ -377,11 +398,12 @@ function updateVoiceoverDock()
     return;
   }
   dock.hidden = false;
-  const status = voiceover.unsupported ? 'Not supported' : state.voiceoverMuted ? 'Muted' : voiceover.finished ? 'Complete' : voiceover.paused ? 'Paused' : 'Playing';
+  const blocked = Boolean(voiceover.blocked);
+  const status = voiceover.unsupported ? 'Not supported' : state.voiceoverMuted ? 'Muted' : blocked ? 'Tap play' : voiceover.finished ? 'Complete' : voiceover.paused ? 'Paused' : 'Playing';
   dock.innerHTML = `<div class="voiceover-head"><span class="voiceover-dot ${voiceover.playing ? 'live' : ''}"></span><strong>Voiceover</strong><span class="voiceover-status">${status}</span><button class="voiceover-close" data-action="voiceover-stop" aria-label="Stop voiceover">×</button></div>
     <p class="voiceover-title">${esc(voiceover.title)}</p>
     <p class="voiceover-caption">${esc(voiceover.current || (voiceover.finished ? 'Voiceover complete. Use the replay button to listen again.' : 'Press play to listen.'))}</p>
-    <div class="voiceover-actions">${voiceover.unsupported ? '' : `<button class="button compact" data-action="voiceover-toggle" ${voiceover.finished ? 'disabled' : ''}>${voiceover.paused ? '▶ Resume' : '❚❚ Pause'}</button><button class="button secondary compact" data-action="voiceover-mute" aria-pressed="${state.voiceoverMuted}">${state.voiceoverMuted ? 'Unmute' : 'Mute'}</button>`}<button class="button secondary compact" data-action="voiceover-stop">Stop</button></div>`;
+    <div class="voiceover-actions">${voiceover.unsupported ? '' : `<button class="button compact" data-action="voiceover-toggle" ${voiceover.finished ? 'disabled' : ''}>${blocked ? '▶ Play voiceover' : voiceover.paused ? '▶ Resume' : '❚❚ Pause'}</button><button class="button secondary compact" data-action="voiceover-mute" aria-pressed="${state.voiceoverMuted}">${state.voiceoverMuted ? 'Unmute' : 'Mute'}</button>`}<button class="button secondary compact" data-action="voiceover-stop">Stop</button></div>`;
 }
 
 function scamStorySections()
@@ -462,6 +484,48 @@ function adviceText(agent)
     return 'A minor documentation complaint is under review. Meet the office to confirm the agent’s current appointment before proceeding. Do not pay any advance fee.';
   }
   return 'No complaints from previous customers are recorded against this agent. You may proceed. Never pay any processing fee, GST, TDS, service charge or advance amount to release a bonus.';
+}
+
+function purchaseBlockMessage(lookup)
+{
+  if (!lookup)
+  {
+    return null;
+  }
+  const agent = lookup.agent;
+  if (lookup.multiple)
+  {
+    return {
+      title: 'Choose the exact agent record first.',
+      body: `<p>More than one field agent matches “${esc(lookup.query)}”. Choose the exact agent from the verification card before proceeding with this policy.</p>`,
+      speech: `More than one field agent matches ${lookup.query}. Choose the exact agent record from the verification card before proceeding with this policy.`
+    };
+  }
+  if (lookup.notFound || !agent)
+  {
+    return {
+      title: 'Agent identity not verified.',
+      body: `<p>“${esc(lookup.query)}” is not in the 1,000-agent field registry.</p><div class="notice error"><strong>Do not proceed with this policy online.</strong><p>Do not hand over money or documents. Call the Sahana Life office on +91 80000 00000 to verify the person visiting you.</p></div>`,
+      speech: `The agent ${lookup.query} is not in the one thousand agent field registry. Do not hand over money or documents. Do not proceed with this policy online. Call the Sahana Life office to verify the person visiting you.`
+    };
+  }
+  if (agent.status === 'FLAGGED')
+  {
+    return {
+      title: 'Meet the Sahana Life office before proceeding.',
+      body: `<p>You verified <strong>${esc(agent.name)}</strong> · Agent ID ${esc(agent.id)}. This agent is flagged for complaints from previous customers related to the fake bonus claim scam.</p><div class="notice error"><strong>Do not proceed with this policy online.</strong><p>Meet the Sahana Life office in person with your policy documents so the agent’s current appointment can be verified. The agent record has been referred to the authorities.</p></div><p class="small">If you have already paid money, use “File a complaint about this agent” in the verification card.</p>`,
+      speech: `You verified ${agent.name}, Agent ID ${agent.id}. This agent is flagged for fake bonus claim complaints. Do not proceed with this policy online. Meet the Sahana Life office in person with your policy documents. The agent record has been referred to the authorities.`
+    };
+  }
+  if (agent.status === 'UNDER_REVIEW')
+  {
+    return {
+      title: 'Meet the Sahana Life office before proceeding.',
+      body: `<p>You verified <strong>${esc(agent.name)}</strong> · Agent ID ${esc(agent.id)}. This agent is under review for a documentation complaint.</p><div class="notice warning"><strong>Office verification required.</strong><p>Meet the Sahana Life office in person with your policy documents before proceeding. Do not pay any advance fee.</p></div>`,
+      speech: `You verified ${agent.name}, Agent ID ${agent.id}. This agent is under review for a documentation complaint. Do not pay any advance fee. Meet the Sahana Life office in person to confirm the agent's current appointment before proceeding with this policy.`
+    };
+  }
+  return null;
 }
 
 function buildAgentReportSections(agent, query)
@@ -581,6 +645,24 @@ async function ensureAgentRegistry()
   return data;
 }
 
+async function loadComplaints(force = false)
+{
+  if (state.user?.role !== 'customer' || (state.complaintsLoaded && !force))
+  {
+    return;
+  }
+  state.complaintsLoaded = true;
+  try
+  {
+    const result = await api('/customer/agent-complaints');
+    state.complaints = Array.isArray(result.complaints) ? result.complaints : [];
+  }
+  catch
+  {
+    state.complaintsLoaded = false;
+  }
+}
+
 function findAgents(query)
 {
   const registry = state.agentRegistry;
@@ -624,7 +706,7 @@ function agentLookupResult(lookup)
   }
   const agent = lookup.agent;
   const statusClass = agent.status.toLowerCase();
-  const adviceClass = agent.status === 'CLEAR' ? '' : 'error';
+  const adviceClass = agent.status === 'CLEAR' ? '' : agent.status === 'UNDER_REVIEW' ? 'warning' : 'error';
   const complaintBlock = agent.complaints?.length
     ? `<div class="complaint-block"><div class="section-row"><h4>Complaint history</h4><span class="tag ${agent.status === 'FLAGGED' ? 'rejected' : 'pending'}">${agent.complaintCount} on record</span></div><ul class="complaint-list">${agent.complaints.map(complaint => `<li><div class="complaint-head"><strong>${complaint.year} · ${esc(complaint.category)}</strong><span class="tag ${esc(complaint.severity)}">${esc(complaint.severity)}</span></div><p>${esc(complaint.summary)}</p><small>${esc(complaint.reference)} · ${esc(complaint.status)}</small></li>`).join('')}</ul></div>`
     : '<div class="notice"><strong>No complaints from previous customers.</strong><p>No fake-bonus, advance-fee or policy-stacking complaint is recorded against this agent.</p></div>';
@@ -648,18 +730,41 @@ function agentLookupResult(lookup)
 
 function agentVerificationCard()
 {
-  const registry = state.agentRegistry;
-  const options = registry?.agents?.map(agent => `<option value="${esc(agent.name)}">${esc(agent.id)} · ${esc(agent.status.replaceAll('_', ' '))}</option>`).join('') || '';
-  const count = registry?.summary?.total || 0;
+  const count = state.agentRegistry?.summary?.total || 0;
   return `<section class="card agent-verify-card" id="agent-verification">
-    <div class="card-top"><div><p class="eyebrow">FIELD-AGENT VERIFICATION</p><h2>Verify the agent visiting you.</h2><p>Enter the agent’s full name or Agent ID. The voiceover will first explain the 25-year fake-bonus-claim fraud, then read the agent’s complaint history and tell you whether it is safe to proceed.</p></div><span class="tag">${count ? `${count.toLocaleString('en-IN')} agents` : 'Registry'}</span></div>
+    <div class="card-top"><div><p class="eyebrow">FIELD-AGENT VERIFICATION</p><h2>Verify the agent visiting you.</h2><p>Enter the agent’s full name or Agent ID. The voiceover will first explain the 25-year fake-bonus-claim fraud, then read the agent’s complaint history and tell you whether it is safe to proceed.</p></div><span class="tag">${count ? `${count.toLocaleString('en-IN')} agents` : '1,000 agents'}</span></div>
     <form id="agent-verify-form">
-      <div class="field"><label for="agent-name">Agent name or Agent ID</label><input id="agent-name" name="agent" list="agent-name-options" value="${esc(state.agentLookup?.query || '')}" placeholder="Type the agent’s full name or ID (for example PG-0042)" required minlength="3" maxlength="120" autocomplete="off"><datalist id="agent-name-options">${options}</datalist><small>The 1,000-agent registry is a fictional academic dataset. Agents assigned inside PolicyGuard, such as Ananya Sharma and Vikram Menon, are verified and clear.</small></div>
+      <div class="field"><label for="agent-name">Agent name or Agent ID</label><input id="agent-name" name="agent" value="${esc(state.agentLookup?.query || '')}" placeholder="Type the agent’s full name or ID (for example PG-0042)" required minlength="3" maxlength="120" autocomplete="off"><small>The registry loads only when you verify an agent. Agents assigned inside PolicyGuard — Ananya Rao (PG-0001) and Vikram Shah (PG-0002) — are verified and clear.</small></div>
       <div class="button-row"><button class="button" type="submit">Verify agent and play report</button><button class="button secondary" type="button" data-action="agent-demo" data-agent="PG-0001">Try a clear agent</button><button class="button secondary" type="button" data-action="agent-demo" data-agent="PG-0042">Try a flagged agent</button></div>
     </form>
     ${state.agentRegistryError ? `<div class="notice error">${esc(state.agentRegistryError)}</div>` : ''}
     ${agentLookupResult(state.agentLookup)}
+    ${complaintHistoryCard()}
   </section>`;
+}
+
+function complaintHistoryCard()
+{
+  if (!state.complaints?.length)
+  {
+    return '';
+  }
+  return `<div class="complaints-history">
+    <div class="section-row"><h4>Your filed complaints</h4><span class="tag">${state.complaints.length} on record</span></div>
+    <p class="small">These complaints are stored on your customer account and preserved for referral to the insurer and the authorities.</p>
+    <ul class="complaint-list">${state.complaints.map(item => `<li>
+      <div class="complaint-head"><strong>${esc(item.agentName)} · ${esc(item.agentId)}</strong><span class="tag ${String(item.status).toUpperCase() === 'RECEIVED' ? 'pending' : ''}">${esc(item.status)}</span></div>
+      <p><strong>${esc(item.category)}</strong></p>
+      <p>${esc(item.details)}</p>
+      <small>${esc(item.reference)} · ${esc(complaintDate(item.createdAt))}</small>
+    </li>`).join('')}</ul>
+  </div>`;
+}
+
+function complaintDate(value)
+{
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value || '') : date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 async function verifyAgentById(id)
@@ -713,6 +818,19 @@ function openComplaintDialog(agent)
       {
         state.agentLookup.complaintFiled = result;
       }
+      state.complaints = [
+        {
+          reference: result.reference,
+          agentId: agent.id,
+          agentName: agent.name,
+          category,
+          details,
+          status: result.status,
+          createdAt: new Date().toISOString()
+        },
+        ...(state.complaints || []).filter(item => item.reference !== result.reference)
+      ];
+      state.complaintsLoaded = true;
       toast(`Complaint ${result.reference} recorded.`);
       render();
       startVoiceover('Complaint recorded', [
@@ -758,6 +876,8 @@ let state =
   agentRegistry: null,
   agentRegistryError: '',
   agentLookup: null,
+  complaints: [],
+  complaintsLoaded: false,
   voiceover: null,
   voiceoverMuted: false,
   voiceoverAutoKey: '',
@@ -853,6 +973,8 @@ function clearPrivate()
   state.agentRegistry = null;
   state.agentRegistryError = '';
   state.agentLookup = null;
+  state.complaints = [];
+  state.complaintsLoaded = false;
   state.voiceoverAutoKey = '';
   state.viewVisit = 0;
   stopVoiceover();
@@ -1609,6 +1731,32 @@ function tickCountdowns()
   });
 }
 
+function uiBusy()
+{
+  if ($('#dialog').open)
+  {
+    return true;
+  }
+  if (document.querySelector('#app details[open]'))
+  {
+    return true;
+  }
+  if (document.querySelector('#pg-voiceover-dock:hover'))
+  {
+    return true;
+  }
+  const active = document.activeElement;
+  if (active && active.closest('#pg-voiceover-dock'))
+  {
+    return true;
+  }
+  if (active && active.closest('#app') && ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'SUMMARY', 'A'].includes(active.tagName))
+  {
+    return true;
+  }
+  return false;
+}
+
 async function refreshData(renderAfter = true)
 {
   if (!state.user)
@@ -1687,14 +1835,11 @@ async function refreshData(renderAfter = true)
   {
     state.managerData = await api('/manager/oversight').catch(() => null);
   }
-  if (state.view === 'plans' && state.user.role === 'customer' && !state.agentRegistry)
+  if (state.view === 'plans' && state.user.role === 'customer' && !state.complaintsLoaded)
   {
-    await ensureAgentRegistry().catch(error =>
-    {
-      state.agentRegistryError = error.message;
-    });
+    await loadComplaints();
   }
-  if (renderAfter && !$('#dialog').open && !document.querySelector('#document-text:focus') && !document.querySelector('#chat-input:focus') && !document.querySelector('#agent-name:focus'))
+  if (renderAfter && !uiBusy())
   {
     render();
   }
@@ -1704,18 +1849,15 @@ async function navigate(view)
 {
   if (state.view !== view)
   {
+    if (state.view === 'plans' && state.user.role === 'customer')
+    {
+      state.agentLookup = null;
+    }
     state.viewVisit++;
     stopVoiceover();
   }
   state.view = view;
   history.pushState({}, '', `/${state.user.role}/${view}`);
-  if (view === 'plans' && state.user.role === 'customer' && !state.agentRegistry)
-  {
-    await ensureAgentRegistry().catch(error =>
-    {
-      state.agentRegistryError = error.message;
-    });
-  }
   if (view === 'explorer')
   {
     await loadExplorer('blocks');
@@ -1738,6 +1880,11 @@ async function navigate(view)
   else if (view === 'manager-oversight')
   {
     state.managerData = await api('/manager/oversight').catch(() => null);
+    render();
+  }
+  else if (view === 'plans' && state.user.role === 'customer')
+  {
+    await loadComplaints(true);
     render();
   }
   else
@@ -2109,14 +2256,14 @@ document.addEventListener('click', async event =>
       const policies = state.dashboard?.policies || [];
       const count = policies.length;
       const activeCount = policies.filter(item => item.status === 'active').length;
-      const verifiedAgent = state.agentLookup?.agent || null;
-      if (verifiedAgent && verifiedAgent.status === 'FLAGGED')
+      const lookup = state.agentLookup;
+      const verifiedAgent = lookup?.agent || null;
+      const blocked = purchaseBlockMessage(lookup);
+      if (blocked)
       {
         showDialog(
-          'Meet the Sahana Life office before proceeding.',
-          `<p>You verified <strong>${esc(verifiedAgent.name)}</strong> · Agent ID ${esc(verifiedAgent.id)}. This agent is flagged for complaints from previous customers related to the fake bonus claim scam.</p>
-          <div class="notice error"><strong>Do not proceed with this policy online.</strong><p>Meet the Sahana Life office in person with your policy documents so the agent’s current appointment can be verified. The agent record has been referred to the authorities.</p></div>
-          <p class="small">If you have already paid money, use “File a complaint about this agent” in the verification card.</p>`,
+          esc(blocked.title),
+          blocked.body,
           'Close',
           () =>
           {
@@ -2127,10 +2274,10 @@ document.addEventListener('click', async event =>
           false,
           false
         );
-        startVoiceover('Office verification required', [
+        startVoiceover(blocked.title, [
           {
-            title: 'Office verification required',
-            text: `You verified ${verifiedAgent.name}, Agent ID ${verifiedAgent.id}. This agent is flagged for fake bonus claim complaints. Do not proceed with this policy online. Meet the Sahana Life office in person with your policy documents. The agent record has been referred to the authorities.`
+            title: blocked.title,
+            text: blocked.speech
           }
         ]);
         return;
@@ -2149,7 +2296,7 @@ document.addEventListener('click', async event =>
         </div>
         <div class="notice warning">Never pay processing fees, GST, TDS or any advance amount to release a bonus. A genuine insurer never asks for this.</div>`,
         'Confirm purchase',
-        () => runOperation('/customer/policies', { planId: plan.id, acknowledgePolicyIsolation: true }, 'Issuing your policy…'),
+        () => runOperation('/customer/policies', { planId: plan.id, acknowledgePolicyIsolation: count >= 1 ? true : undefined, ...(verifiedAgent ? { visitedAgentId: verifiedAgent.id } : {}) }, 'Issuing your policy…'),
         false,
         false,
         ackHtml
@@ -2443,13 +2590,6 @@ async function initialise()
     const view = location.pathname.split('/')[2];
     state.view = navItems().some(item => item[0] === view) || ['ai-operations', 'manager-oversight', 'partner-firewall'].includes(view) ? view : 'overview';
     state.viewVisit++;
-    if (state.view === 'plans' && state.user.role === 'customer')
-    {
-      await ensureAgentRegistry().catch(error =>
-      {
-        state.agentRegistryError = error.message;
-      });
-    }
     const pending = JSON.parse(sessionStorage.getItem('pg-operation') || 'null');
     state.operation = pending?.userId === state.user.id ? pending : null;
     await refreshData(false);

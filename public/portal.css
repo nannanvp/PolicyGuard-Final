@@ -75,6 +75,11 @@
 .instruction p{font-size:12px;margin:0;color:var(--muted)}
 .instruction .small{margin-top:6px}
 .final-verify{background:#f6f9ef;border:1px solid #d6e1c8;border-radius:8px;padding:12px 14px}
+.agent-result.warning{border-color:#e7dcb4;background:#fffdf4}
+.complaints-history{margin-top:20px;border-top:1px solid var(--line);padding-top:16px}
+.complaints-history h4{font-size:13px;margin:0 0 8px}
+.complaints-history .complaint-list{margin-top:10px}
+.complaints-history .complaint-list li{background:#f7f9f1;border-left-color:#4a8047}
 .tag.clear{background:#dcf2de;color:#1b5e28;border-color:#a2d6a7}
 .tag.flagged{background:var(--redbg);color:var(--red);border-color:#e9c9bf}
 .tag.under_review{background:#faf1db;color:#826020;border-color:#e7dcb4}

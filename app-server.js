@@ -14,6 +14,41 @@ function fault(status, message)
   throw error;
 }
 
+const COMPLAINT_CATEGORIES = [
+  'Fake bonus claim / advance fee',
+  'Forced policy stacking',
+  'Bonus diversion',
+  'Information control / fear tactics',
+  'Mis-selling / documentation',
+  'Other concern'
+];
+
+const normaliseAgentName = value => String(value || '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+let fieldAgentCache = null;
+function fieldAgentRegistry()
+{
+  if (!fieldAgentCache)
+  {
+    fieldAgentCache = fs.readFile(path.join(__dirname, 'public', 'agents.json'), 'utf8')
+      .then(text => JSON.parse(text))
+      .then(data =>
+      {
+        if (!Array.isArray(data.agents))
+        {
+          throw new Error('The field-agent registry is malformed.');
+        }
+        return new Map(data.agents.map(agent => [agent.id, agent]));
+      })
+      .catch(error =>
+      {
+        fieldAgentCache = null;
+        throw error;
+      });
+  }
+  return fieldAgentCache;
+}
+
 function number(value, min, max)
 {
   const result = Number(value);
@@ -297,9 +332,22 @@ async function createServer(options = {})
       {
         fault(400, 'Describe what happened in 10–2,000 characters.');
       }
+      const agent = (await fieldAgentRegistry()).get(agentId);
+      if (!agent)
+      {
+        fault(400, 'Choose a valid field-agent record from the verification registry.');
+      }
+      if (normaliseAgentName(agent.name) !== normaliseAgentName(agentName))
+      {
+        fault(400, 'The agent name does not match the selected Agent ID.');
+      }
+      if (!COMPLAINT_CATEGORIES.includes(category))
+      {
+        fault(400, 'Choose a valid complaint category.');
+      }
       const reference = `CMP-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
       store.run('INSERT INTO agent_complaints(reference,user_id,agent_record_id,agent_name,category,details,status,created_at) VALUES(?,?,?,?,?,?,?,?)',
-        reference, user.id, agentId, agentName, category, details, 'RECEIVED', new Date().toISOString());
+        reference, user.id, agentId, agent.name, category, details, 'RECEIVED', new Date().toISOString());
       return {
         reference,
         status: 'RECEIVED',
@@ -330,6 +378,25 @@ async function createServer(options = {})
     if ((route === '/customer/purchase' || route === '/customer/policies') && method === 'POST')
     {
       await requireRole('customer');
+      if (body.visitedAgentId !== undefined && body.visitedAgentId !== null && body.visitedAgentId !== '')
+      {
+        const visitedAgentId = String(body.visitedAgentId).trim().toUpperCase();
+        if (!/^PG-\d{4}$/.test(visitedAgentId))
+        {
+          fault(400, 'Choose a valid field-agent record from the verification registry.');
+        }
+        const visitedAgent = (await fieldAgentRegistry()).get(visitedAgentId);
+        if (!visitedAgent)
+        {
+          fault(400, 'Choose a valid field-agent record from the verification registry.');
+        }
+        if (visitedAgent.status !== 'CLEAR')
+        {
+          fault(403, visitedAgent.status === 'FLAGGED'
+            ? 'This field agent is flagged for fake-bonus complaints. Meet the Sahana Life office before proceeding with this policy.'
+            : 'This field agent requires in-person office verification before proceeding with this policy.');
+        }
+      }
       const existingPolicies = await app.listPolicies(user);
       if (existingPolicies.length > 0)
       {

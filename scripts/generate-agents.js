@@ -64,8 +64,8 @@ const TODAY = '2026-12-08';
 const REGISTRY_VERSION = 'PG-FIELD-AGENTS-2026.12';
 
 const RESERVED = [
-  { index: 0, name: 'Ananya Sharma', projectAgent: true },
-  { index: 1, name: 'Vikram Menon', projectAgent: true },
+  { index: 0, name: 'Ananya Rao', projectAgent: true },
+  { index: 1, name: 'Vikram Shah', projectAgent: true },
   { index: 41, name: 'Rakesh Deshmukh', fraud: true },
   { index: 176, name: 'Sunita Rao', flagged: true },
   { index: 309, name: 'Imran Sheikh', flagged: true },
@@ -322,7 +322,7 @@ const output =
 {
   registry: 'PolicyGuard field-agent verification registry',
   version: REGISTRY_VERSION,
-  generatedAt: new Date().toISOString(),
+  generatedAt: `${TODAY}T00:00:00.000Z`,
   disclaimer: 'Fictional academic dataset. Names, phone numbers and complaint records are invented for the BACSE350 PolicyGuard demonstration and do not describe real people. Project-assigned agents are verified and clear; a very small number of records are deliberately flagged to demonstrate fake-bonus-claim fraud awareness.',
   summary,
   fraudPattern: {
@@ -343,7 +343,7 @@ const output =
 };
 
 const destination = path.join(__dirname, '..', 'public', 'agents.json');
-fs.writeFileSync(destination, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
+fs.writeFileSync(destination, `${JSON.stringify(output)}\n`, 'utf8');
 console.log(`Wrote ${agents.length} agents to ${destination}`);
 console.log(JSON.stringify(summary, null, 2));
 console.log(`Fraud demo agent: ${agents[41].name} (${agents[41].id}) with ${agents[41].complaintCount} complaints.`);
