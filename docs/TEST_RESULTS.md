@@ -1,12 +1,12 @@
 # PolicyGuard v2 — recorded acceptance evidence
 
-Validated on this Windows workspace on 9 October 2026 with Node.js 24.19.0, ethers 6.15.0, Ganache 7.9.2 and Solidity 0.8.30. Browser tests use Playwright with the installed Chromium headless shell. The recorded output belongs to the expanded application, not the archived v1 prototype.
+Validated on this Windows workspace on 9 October 2026 with Node.js 24.19.0, ethers 6.15.0, Ganache 7.9.2 and Solidity 0.8.30. Browser tests use Playwright with the installed Chromium headless shell. The recorded output belongs to the expanded application, not the earlier v1 prototype.
 
 ## Results
 
 | Suite | Result | Evidence |
 |---|---|---|
-| API, contracts, security and recovery | **21 passed, 0 failed** | [Complete test output](../artifacts/v2/acceptance-test-output.txt) |
+| API, contracts, security and recovery | **35 passed, 0 failed** | [Complete test output](../artifacts/v2/acceptance-test-output.txt) |
 | Desktop browser journey, 1440×1050 | **12 checks passed**, no browser JavaScript errors | [Structured results](../artifacts/v2/browser-results.json) |
 | Full mobile browser journey, 390×844 | **12 checks passed**, no browser JavaScript errors | [Structured results](../artifacts/v2/mobile/browser-results.json) |
 | Windows optional sample launcher | Creates 2 agents, 2 customers and 3 policies; repeating setup retains existing accounts/passwords | `START_POLICYGUARD.cmd --sample` executed successfully twice |
@@ -14,7 +14,7 @@ Validated on this Windows workspace on 9 October 2026 with Node.js 24.19.0, ethe
 
 The automated suites use isolated databases under `test-output/`, with immediate development mining to keep tests quick. The application and optional sample setup use the normal two-second interval. The suites never reset normal application data. Maturity tests advance their own isolated chain, not the application clock.
 
-## What the 21 API/contract tests verify
+## What the core 21 API/contract checks verify
 
 1. Administrator login, separate registration and one-time customer credit.
 2. Duplicate usernames, wrong passwords, incorrect portal and unauthorised roles rejected.
@@ -37,6 +37,8 @@ The automated suites use isolated databases under `test-output/`, with immediate
 19. Rejected applicant restrictions and login throttling after repeated incorrect passwords.
 20. Sensitive agent endpoints return no customer data when authoritative employment verification fails.
 21. Incomplete persisted storage raises a recovery error instead of replacing history.
+
+Beyond these 21 core checks, the 35-test API/contract suite also covers the on-chain policy isolation invariant, explicit acknowledgement for multi-policy purchases, Auto-Pay guardrails and scheduling, role restrictions and grounded answers for the customer AI assistant, V2 AI takeover and exit redaction, manager oversight and sequential resignation, tie-up firewall isolation, the 1,000-agent registry, complaint filing and purchase gating.
 
 ## Browser journey, run separately at both sizes
 

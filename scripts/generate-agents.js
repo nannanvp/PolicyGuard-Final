@@ -1,15 +1,7 @@
 'use strict';
 
-/*
- * PolicyGuard field-agent registry generator.
- *
- * Produces `public/agents.json` — a deterministic, fictional academic dataset of
- * 1,000 agents who visit customers for policy servicing. Almost every agent is
- * clear. A very small number carry complaint histories so the customer-facing
- * verification tool can demonstrate the fake-bonus-claim fraud pattern.
- *
- * Run: node scripts/generate-agents.js
- */
+// Generates the deterministic 1,000-agent dataset in public/agents.json.
+// Run: node scripts/generate-agents.js
 
 const fs = require('node:fs');
 const path = require('node:path');

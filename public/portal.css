@@ -22,9 +22,7 @@
 .action-log-entry:last-child{border-bottom:none}
 .action-log-type{font-weight:bold;color:#1565c0;text-transform:uppercase;font-size:10px;letter-spacing:0.5px}
 
-/* ------------------------------------------------------------------------- */
-/* Voiceover, agent verification and two-instruction purchase dialog         */
-/* ------------------------------------------------------------------------- */
+/* Voiceover, agent verification and purchase dialog */
 .voiceover-dock{position:fixed;left:24px;bottom:24px;z-index:60;width:min(470px,calc(100vw - 32px));background:#102f25;color:#f4f5e9;border:1px solid #3c6b53;border-radius:12px;padding:16px 18px;box-shadow:0 16px 50px #0b211a55;font-size:12px}
 .voiceover-dock[hidden]{display:none!important}
 .voiceover-head{display:flex;align-items:center;gap:9px;margin-bottom:8px}

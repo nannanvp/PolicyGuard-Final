@@ -19,7 +19,7 @@ This checklist replaces the completion estimate for the earlier single-screen pr
 
 **Result: all 12 acceptance areas have an implemented path and recorded verification.** This meets the requested 60–80% working milestone's core functional requirement and goes beyond a shared demonstration screen. It is not an assertion that a real insurance product is 100% finished. A numeric total-project percentage would require a separately agreed estimate for work outside these acceptance areas.
 
-Additional delivery items are present: the single Windows application launcher, optional non-destructive sample setup, beginner explanation, architecture notes, syllabus mapping, classroom walkthrough, test logs and screenshots. The earlier prototype is retained under `archive/v1/` and is not served by the current application.
+Additional delivery items are present: the single Windows application launcher, optional non-destructive sample setup, beginner explanation, architecture notes, syllabus mapping, classroom walkthrough, test logs and screenshots. The earlier single-screen prototype is preserved in the original development workspace and omitted from this repository; it is not served by the current application.
 
 ## Explicitly outside this version
 

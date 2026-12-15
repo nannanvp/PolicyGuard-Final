@@ -29,9 +29,7 @@ const stats = items => `<div class="stats">${items.map(([label, value, note]) =>
 const heading = (title, subtitle, button = '') => `<div class="page-heading"><div><p class="eyebrow">SAHANA LIFE / ${esc(state.user.role)} PORTAL</p><h1>${title}</h1><p>${subtitle}</p></div>${button}</div>`;
 const antiScamBanner = () => `<section class="notice anti-scam-shield" role="region" aria-label="Security Notice"><div class="shield-badge">ANTI-SCAM NOTICE · STRICT POLICY ISOLATION</div><h3>Important Security Notice: Policies Cannot Interact or Group Bonuses</h3><p>Every Sahana Life policy is locked in its own independent smart contract record on Chain 1337. Your bonus cannot be stolen by the insurer, and buying a new policy will NEVER group, merge, recover, or unlock the bonus of an existing policy. If any caller or former agent asks you to buy another policy to protect or combine your bonus, it is a scam.</p></section>`;
 
-/* ------------------------------------------------------------------------- */
-/* Voiceover engine and field-agent verification                             */
-/* ------------------------------------------------------------------------- */
+// Voiceover engine and field-agent verification.
 
 const AGENT_STATUS_LABEL = status => status === 'CLEAR' ? 'clear' : status === 'FLAGGED' ? 'flagged for complaints' : 'under review';
 
