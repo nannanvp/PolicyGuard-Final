@@ -752,21 +752,13 @@ async function createServer(options = {})
         if (actionName === 'activate-ai-handover' && method === 'POST')
         {
           await requireRole('admin');
-          if (typeof app.issueOrActivatePolicy === 'function')
-          {
-            return await app.issueOrActivatePolicy({ policyId: policyMatch[1] });
-          }
-          return { ok: true, policyId: policyMatch[1], status: 'AI_HANDOVER_ACTIVATED' };
+          return await app.issueOrActivatePolicy({ policyId });
         }
         if (actionName === 'customer-exit' && method === 'POST')
         {
           await requireRole('admin');
           const reason = (body && body.reason) || 'Customer exit';
-          if (typeof app.handleCustomerExit === 'function')
-          {
-            return await app.handleCustomerExit(policyId, reason);
-          }
-          return { ok: true, policyId, status: 'EXITED', reason };
+          return await app.handleCustomerExit(policyId, reason);
         }
       }
     }
@@ -775,11 +767,7 @@ async function createServer(options = {})
     {
       await requireRole('admin');
       const managerId = (body && body.managerId) || url.searchParams.get('managerId') || 'MGR-DEFAULT';
-      if (typeof app.getManagerOversightDashboard === 'function')
-      {
-        return await app.getManagerOversightDashboard(managerId);
-      }
-      return { managerId, status: 'ACTIVE', actions: [] };
+      return await app.getManagerOversightDashboard(managerId);
     }
 
     if (route.startsWith('/manager/ai-actions/') && route.endsWith('/review') && method === 'POST')
@@ -797,11 +785,7 @@ async function createServer(options = {})
     {
       await requireRole('admin');
       const managerId = route.slice('/manager/'.length, -'/resignation-step'.length);
-      if (typeof app.advanceManagerResignation === 'function')
-      {
-        return await app.advanceManagerResignation(managerId, body);
-      }
-      return { managerId, step: (body && body.step) || 1, status: 'ADVANCED' };
+      return await app.advanceManagerResignation(managerId, body);
     }
 
     const partnerBankMatch = /^\/partner-bank\/verify\/(0x[a-fA-F0-9]{64})$/.exec(route);
@@ -815,29 +799,8 @@ async function createServer(options = {})
 
       if (wantsFullData)
       {
-        try
-        {
-          store.db.exec(`CREATE TABLE IF NOT EXISTS partner_banks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            policy_id TEXT,
-            attempt_type TEXT,
-            query_params TEXT,
-            blocked INTEGER,
-            created_at TEXT
-          )`);
-          store.run('INSERT INTO partner_banks(policy_id, attempt_type, query_params, blocked, created_at) VALUES(?,?,?,?,?)',
-            policyId, 'FULL_DATA_ACCESS_BLOCKED', url.search, 1, new Date().toISOString());
-        }
-        catch (err)
-        {
-        }
-        const currentCount = Number(store.meta('leak_attempts') || store.meta('partner_bank_leak_attempts') || 0);
-        store.meta('leak_attempts', String(currentCount + 1));
+        const currentCount = Number(store.meta('partner_bank_leak_attempts') || store.meta('leak_attempts') || 0);
         store.meta('partner_bank_leak_attempts', String(currentCount + 1));
-        if (typeof store.recordLeakAttempt === 'function')
-        {
-          store.recordLeakAttempt(policyId, url.search);
-        }
         fault(403, 'PARTNER_FIREWALL_BLOCKED');
       }
 
