@@ -32,13 +32,99 @@ const antiScamBanner = () => `<section class="notice anti-scam-shield" role="reg
 // Voiceover engine and field-agent verification.
 
 const AGENT_STATUS_LABEL = status => status === 'CLEAR' ? 'clear' : status === 'FLAGGED' ? 'flagged for complaints' : 'under review';
+const TTS_VOICES = [
+  { id: 'en-IN-NeerjaNeural', label: 'Neerja IN' },
+  { id: 'en-IN-PrabhatNeural', label: 'Prabhat IN' },
+  { id: 'en-US-AriaNeural', label: 'Aria US' },
+  { id: 'en-GB-SoniaNeural', label: 'Sonia UK' }
+];
+const TTS_RATES = ['0.9', '1.0', '1.15', '1.3'];
+const TTS_CACHE_LIMIT = 40;
+const ttsAudioCache = new Map();
+const ttsInFlight = new Map();
 
 let cachedVoice = null;
 let voiceToken = 0;
 
+function loadTtsPref(key, fallback)
+{
+  try
+  {
+    const val = localStorage.getItem(key);
+    return val !== null ? val : fallback;
+  }
+  catch
+  {
+    return fallback;
+  }
+}
+
+function saveTtsPref(key, value)
+{
+  try
+  {
+    localStorage.setItem(key, String(value));
+  }
+  catch
+  {
+  }
+}
+
 function speechAvailable()
 {
   return typeof window !== 'undefined' && 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
+}
+
+function scoreWebVoice(voice)
+{
+  const name = String(voice?.name || '');
+  const lang = String(voice?.lang || '');
+  if (!/^en\b/i.test(lang))
+  {
+    return -1000;
+  }
+  let score = 0;
+  if (/^en[-_]IN/i.test(lang))
+  {
+    score += 40;
+  }
+  else if (/^en[-_]GB/i.test(lang))
+  {
+    score += 28;
+  }
+  else if (/^en[-_]US/i.test(lang))
+  {
+    score += 22;
+  }
+  else
+  {
+    score += 10;
+  }
+  if (/Natural/i.test(name))
+  {
+    score += 55;
+  }
+  if (/Online/i.test(name))
+  {
+    score += 45;
+  }
+  if (/Neural/i.test(name))
+  {
+    score += 45;
+  }
+  if (/Google/i.test(name))
+  {
+    score += 35;
+  }
+  if (/\b(Ravi|Heera|David|Zira|Mark)\b/i.test(name))
+  {
+    score -= 60;
+  }
+  if (/eSpeak/i.test(name))
+  {
+    score -= 90;
+  }
+  return score;
 }
 
 function preferredVoice()
@@ -52,10 +138,11 @@ function preferredVoice()
     return cachedVoice;
   }
   const voices = window.speechSynthesis.getVoices() || [];
-  cachedVoice = voices.find(voice => /^en[-_]IN/i.test(voice.lang))
-    || voices.find(voice => /^en[-_]GB/i.test(voice.lang))
-    || voices.find(voice => /^en/i.test(voice.lang))
-    || null;
+  const ranked = voices
+    .map(voice => ({ voice, score: scoreWebVoice(voice) }))
+    .filter(item => item.score > -500)
+    .sort((a, b) => b.score - a.score);
+  cachedVoice = ranked[0]?.voice || null;
   return cachedVoice;
 }
 
@@ -66,56 +153,224 @@ function primeVoices()
     return;
   }
   preferredVoice();
-  window.speechSynthesis.onvoiceschanged = () =>
+  window.speechSynthesis.addEventListener('voiceschanged', () =>
   {
     cachedVoice = null;
     preferredVoice();
-  };
+  });
+}
+
+function normalizeSpeechText(text)
+{
+  let s = String(text || '');
+  s = s.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+  s = s.replace(/^#{1,6}\s+/gm, '');
+  s = s.replace(/^[-*•]\s+/gm, '');
+  s = s.replace(/(\*\*|__)(.*?)\1/g, '$2');
+  s = s.replace(/([*_`])(.*?)\1/g, '$2');
+  s = s.replace(/`+/g, '');
+  s = s.replace(/₹\s*(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|crores?)/gi, '$1 $2 rupees');
+  s = s.replace(/₹\s*(\d[\d,]*(?:\.\d+)?)/g, '$1 rupees');
+  s = s.replace(/\bINR\s*(\d[\d,]*(?:\.\d+)?)/gi, '$1 rupees');
+  s = s.replace(/₹\s*/g, 'rupees ');
+  s = s.replace(/\bPG-(\d+)\b/gi, (_, digits) => `P G ${digits}`);
+  s = s.replace(/\bSHA-256\b/gi, 'S H A 256');
+  s = s.replace(/\bIRDAI\b/g, 'I R D A I');
+  s = s.replace(/\bDPDP\b/g, 'D P D P');
+  s = s.replace(/\bLIC\b/g, 'L I C');
+  s = s.replace(/\bGST\b/g, 'G S T');
+  s = s.replace(/\bTDS\b/g, 'T D S');
+  s = s.replace(/\bPII\b/g, 'P I I');
+  return s.replace(/\s+/g, ' ').trim();
 }
 
 function splitForSpeech(text)
 {
-  const clean = String(text || '').replace(/₹\s*/g, 'rupees ').replace(/\s+/g, ' ').trim();
+  const clean = normalizeSpeechText(text);
   if (!clean)
   {
     return [];
   }
-  const sentences = clean.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [clean];
+  const DOT = '\uE000';
+  const protectedText = clean
+    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, match => match.replace(/\./g, DOT))
+    .replace(/\b(\d+)\.(\d+)/g, `$1${DOT}$2`)
+    .replace(/\b(e\.g|i\.e|Dr|Mr|Mrs|Ms|Prof|Sr|Jr|vs|etc|Rs|No|St)\./gi, match => match.replace(/\./g, DOT));
+  const rawSentences = protectedText.match(/[^.!?]+[.!?]+["')\]]*|[^.!?]+$/g) || [protectedText];
+  const sentences = rawSentences.map(item => item.replaceAll(DOT, '.').trim()).filter(Boolean);
   const chunks = [];
+  let buffer = '';
   for (const sentence of sentences)
   {
-    const trimmed = sentence.trim();
-    if (!trimmed)
+    if (sentence.length > 500)
     {
-      continue;
-    }
-    if (trimmed.length <= 230)
-    {
-      chunks.push(trimmed);
-      continue;
-    }
-    let current = '';
-    for (const word of trimmed.split(' '))
-    {
-      if ((`${current} ${word}`).trim().length > 230 && current)
+      if (buffer)
+      {
+        chunks.push(buffer);
+        buffer = '';
+      }
+      let current = '';
+      for (const word of sentence.split(' '))
+      {
+        if ((`${current} ${word}`).trim().length > 500 && current)
+        {
+          chunks.push(current.trim());
+          current = word;
+        }
+        else
+        {
+          current = `${current} ${word}`.trim();
+        }
+      }
+      if (current)
       {
         chunks.push(current.trim());
-        current = word;
       }
-      else
-      {
-        current = `${current} ${word}`.trim();
-      }
+      continue;
     }
-    if (current)
+    const candidate = buffer ? `${buffer} ${sentence}` : sentence;
+    if (candidate.length <= 500)
     {
-      chunks.push(current.trim());
+      buffer = candidate;
     }
+    else
+    {
+      if (buffer)
+      {
+        chunks.push(buffer);
+      }
+      buffer = sentence;
+    }
+  }
+  if (buffer)
+  {
+    chunks.push(buffer);
   }
   return chunks;
 }
 
-function startVoiceover(title, sections)
+function clearVoiceTimersAndMedia(voiceover)
+{
+  if (!voiceover)
+  {
+    return;
+  }
+  if (voiceover.watchdogTimer)
+  {
+    clearTimeout(voiceover.watchdogTimer);
+    voiceover.watchdogTimer = null;
+  }
+  if (voiceover.speakDelayTimer)
+  {
+    clearTimeout(voiceover.speakDelayTimer);
+    voiceover.speakDelayTimer = null;
+  }
+  if (voiceover.activeAudio)
+  {
+    voiceover.activeAudio.onended = null;
+    voiceover.activeAudio.onerror = null;
+    try
+    {
+      voiceover.activeAudio.pause();
+      voiceover.activeAudio.src = '';
+    }
+    catch
+    {
+    }
+    voiceover.activeAudio = null;
+  }
+  voiceover.activeUtterance = null;
+}
+
+function cacheTtsAudio(key, blobUrl)
+{
+  if (ttsAudioCache.has(key))
+  {
+    ttsAudioCache.delete(key);
+  }
+  ttsAudioCache.set(key, blobUrl);
+  while (ttsAudioCache.size > TTS_CACHE_LIMIT)
+  {
+    const oldestKey = ttsAudioCache.keys().next().value;
+    const oldestUrl = ttsAudioCache.get(oldestKey);
+    ttsAudioCache.delete(oldestKey);
+    try
+    {
+      URL.revokeObjectURL(oldestUrl);
+    }
+    catch
+    {
+    }
+  }
+}
+
+async function fetchNeuralAudio(text, voice, rate)
+{
+  const key = `${voice}|${rate}|${text}`;
+  if (ttsAudioCache.has(key))
+  {
+    const existing = ttsAudioCache.get(key);
+    ttsAudioCache.delete(key);
+    ttsAudioCache.set(key, existing);
+    return existing;
+  }
+  if (ttsInFlight.has(key))
+  {
+    return ttsInFlight.get(key);
+  }
+  const promise = (async () =>
+  {
+    const response = await fetch('/api/tts',
+    {
+      method: 'POST',
+      headers:
+      {
+        'Content-Type': 'application/json',
+        'X-PolicyGuard-Request': '1',
+        'X-CSRF-Token': state.csrf || ''
+      },
+      body: JSON.stringify({ text, voice, rate })
+    });
+    if (!response.ok)
+    {
+      throw new Error(`TTS HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    if (!blob || blob.size === 0)
+    {
+      throw new Error('Empty TTS audio');
+    }
+    const url = URL.createObjectURL(blob);
+    cacheTtsAudio(key, url);
+    return url;
+  })();
+  ttsInFlight.set(key, promise);
+  try
+  {
+    return await promise;
+  }
+  finally
+  {
+    ttsInFlight.delete(key);
+  }
+}
+
+function prefetchNextChunk(voiceover)
+{
+  if (!voiceover || voiceover.useWebSpeech)
+  {
+    return;
+  }
+  const nextIndex = voiceover.index + 1;
+  if (nextIndex >= voiceover.chunks.length)
+  {
+    return;
+  }
+  const nextChunk = voiceover.chunks[nextIndex];
+  fetchNeuralAudio(nextChunk.text, state.voiceoverVoice, state.voiceoverRate).catch(() => {});
+}
+
+function startVoiceover(title, sections, options = {})
 {
   if (!Array.isArray(sections) || !sections.length)
   {
@@ -126,13 +381,18 @@ function startVoiceover(title, sections)
   {
     if (section.title)
     {
-      chunks.push({ section: section.title, text: `${section.title}.`, heading: true });
+      chunks.push({ section: section.title, text: normalizeSpeechText(`${section.title}.`), heading: true });
     }
     for (const text of splitForSpeech(section.text))
     {
       chunks.push({ section: section.title || title, text, heading: false });
     }
   }
+  if (!chunks.length)
+  {
+    return;
+  }
+  clearVoiceTimersAndMedia(state.voiceover);
   const token = ++voiceToken;
   if (speechAvailable())
   {
@@ -145,21 +405,21 @@ function startVoiceover(title, sections)
     chunks,
     index: 0,
     token,
-    playing: speechAvailable() && !state.voiceoverMuted,
+    sourceKey: options.sourceKey || '',
+    playing: !state.voiceoverMuted,
     paused: false,
     blocked: false,
     finished: false,
     current: '',
-    unsupported: !speechAvailable()
+    engine: 'neural',
+    useWebSpeech: false,
+    neuralFailures: 0,
+    activeAudio: null,
+    activeUtterance: null,
+    watchdogTimer: null,
+    speakDelayTimer: null,
+    unsupported: false
   };
-  if (!speechAvailable())
-  {
-    state.voiceover.playing = false;
-    state.voiceover.finished = true;
-    state.voiceover.current = 'Voiceover is not supported in this browser. Read the transcript on screen.';
-    updateVoiceoverDock();
-    return;
-  }
   if (state.voiceoverMuted)
   {
     state.voiceover.playing = false;
@@ -168,13 +428,13 @@ function startVoiceover(title, sections)
     return;
   }
   updateVoiceoverDock();
-  speakVoiceChunk(token);
+  playVoiceChunk(token);
 }
 
-function speakVoiceChunk(token)
+async function playVoiceChunk(token)
 {
   const voiceover = state.voiceover;
-  if (!voiceover || voiceover.token !== token)
+  if (!voiceover || voiceover.token !== token || voiceover.paused)
   {
     return;
   }
@@ -186,66 +446,185 @@ function speakVoiceChunk(token)
   const chunk = voiceover.chunks[voiceover.index];
   voiceover.current = chunk.text;
   updateVoiceoverDock();
-  const utterance = new window.SpeechSynthesisUtterance(chunk.text);
-  const voice = preferredVoice();
-  if (voice)
+
+  if (!voiceover.useWebSpeech)
   {
-    utterance.voice = voice;
-    utterance.lang = voice.lang;
-  }
-  else
-  {
-    utterance.lang = 'en-IN';
-  }
-  utterance.rate = 0.93;
-  utterance.pitch = 1;
-  utterance.volume = 1;
-  utterance.onend = () =>
-  {
-    if (!state.voiceover || state.voiceover.token !== token)
+    try
     {
-      return;
-    }
-    if (state.voiceover.paused)
-    {
-      return;
-    }
-    state.voiceover.index++;
-    if (state.voiceover.index >= state.voiceover.chunks.length)
-    {
-      finishVoiceover();
-      return;
-    }
-    speakVoiceChunk(token);
-  };
-  utterance.onerror = event =>
-  {
-    if (!state.voiceover || state.voiceover.token !== token)
-    {
-      return;
-    }
-    if (['interrupted', 'canceled'].includes(event.error))
-    {
-      return;
-    }
-    if (event.error === 'not-allowed' || event.error === 'NotAllowedError')
-    {
-      state.voiceover.blocked = true;
-      state.voiceover.playing = false;
-      state.voiceover.paused = true;
-      state.voiceover.current = 'Your browser blocked automatic speech. Press “Play voiceover” to listen.';
+      const blobUrl = await fetchNeuralAudio(chunk.text, state.voiceoverVoice, state.voiceoverRate);
+      if (!state.voiceover || state.voiceover.token !== token || state.voiceover.paused)
+      {
+        return;
+      }
+      clearVoiceTimersAndMedia(state.voiceover);
+      voiceover.neuralFailures = 0;
+      voiceover.engine = 'neural';
+      const audio = new Audio(blobUrl);
+      voiceover.activeAudio = audio;
+      prefetchNextChunk(voiceover);
+      audio.onended = () =>
+      {
+        if (!state.voiceover || state.voiceover.token !== token || state.voiceover.paused)
+        {
+          return;
+        }
+        state.voiceover.activeAudio = null;
+        state.voiceover.index++;
+        if (state.voiceover.index >= state.voiceover.chunks.length)
+        {
+          finishVoiceover();
+          return;
+        }
+        playVoiceChunk(token);
+      };
+      audio.onerror = () =>
+      {
+        if (!state.voiceover || state.voiceover.token !== token || state.voiceover.paused)
+        {
+          return;
+        }
+        state.voiceover.activeAudio = null;
+        state.voiceover.useWebSpeech = true;
+        speakWebSpeechChunk(token);
+      };
       updateVoiceoverDock();
-      return;
+      try
+      {
+        await audio.play();
+        return;
+      }
+      catch (playErr)
+      {
+        if (!state.voiceover || state.voiceover.token !== token)
+        {
+          return;
+        }
+        if (playErr?.name === 'NotAllowedError')
+        {
+          state.voiceover.blocked = true;
+          state.voiceover.playing = false;
+          state.voiceover.paused = true;
+          state.voiceover.current = 'Your browser blocked automatic speech. Press “Play voiceover” to listen.';
+          updateVoiceoverDock();
+          return;
+        }
+        state.voiceover.activeAudio = null;
+        state.voiceover.useWebSpeech = true;
+      }
     }
-    state.voiceover.index++;
-    if (state.voiceover.index >= state.voiceover.chunks.length)
+    catch
     {
-      finishVoiceover();
+      if (!state.voiceover || state.voiceover.token !== token || state.voiceover.paused)
+      {
+        return;
+      }
+      voiceover.neuralFailures = (voiceover.neuralFailures || 0) + 1;
+      if (voiceover.neuralFailures >= 2)
+      {
+        voiceover.useWebSpeech = true;
+      }
+    }
+  }
+
+  speakWebSpeechChunk(token);
+}
+
+function speakWebSpeechChunk(token)
+{
+  const voiceover = state.voiceover;
+  if (!voiceover || voiceover.token !== token || voiceover.paused)
+  {
+    return;
+  }
+  if (!speechAvailable())
+  {
+    voiceover.playing = false;
+    voiceover.finished = true;
+    voiceover.unsupported = true;
+    voiceover.current = 'Voiceover is not supported in this browser. Read the transcript on screen.';
+    updateVoiceoverDock();
+    return;
+  }
+  if (voiceover.index >= voiceover.chunks.length)
+  {
+    finishVoiceover();
+    return;
+  }
+  clearVoiceTimersAndMedia(voiceover);
+  voiceover.engine = 'webspeech';
+  const chunk = voiceover.chunks[voiceover.index];
+  voiceover.current = chunk.text;
+  updateVoiceoverDock();
+
+  window.speechSynthesis.cancel();
+  voiceover.speakDelayTimer = setTimeout(() =>
+  {
+    if (!state.voiceover || state.voiceover.token !== token || state.voiceover.paused)
+    {
       return;
     }
-    speakVoiceChunk(token);
-  };
-  window.speechSynthesis.speak(utterance);
+    const utterance = new window.SpeechSynthesisUtterance(chunk.text);
+    const voice = preferredVoice();
+    if (voice)
+    {
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+    }
+    else
+    {
+      utterance.lang = 'en-IN';
+    }
+    utterance.rate = Number(state.voiceoverRate) || 1.0;
+    utterance.pitch = 1;
+    utterance.volume = 1;
+    state.voiceover.activeUtterance = utterance;
+
+    const advance = () =>
+    {
+      if (!state.voiceover || state.voiceover.token !== token || state.voiceover.paused)
+      {
+        return;
+      }
+      clearVoiceTimersAndMedia(state.voiceover);
+      state.voiceover.index++;
+      if (state.voiceover.index >= state.voiceover.chunks.length)
+      {
+        finishVoiceover();
+        return;
+      }
+      playVoiceChunk(token);
+    };
+
+    state.voiceover.watchdogTimer = setTimeout(() =>
+    {
+      advance();
+    }, 18000);
+
+    utterance.onend = () => advance();
+    utterance.onerror = event =>
+    {
+      if (!state.voiceover || state.voiceover.token !== token)
+      {
+        return;
+      }
+      if (['interrupted', 'canceled'].includes(event.error))
+      {
+        return;
+      }
+      clearVoiceTimersAndMedia(state.voiceover);
+      if (event.error === 'not-allowed' || event.error === 'NotAllowedError')
+      {
+        state.voiceover.blocked = true;
+        state.voiceover.playing = false;
+        state.voiceover.paused = true;
+        state.voiceover.current = 'Your browser blocked automatic speech. Press “Play voiceover” to listen.';
+        updateVoiceoverDock();
+        return;
+      }
+      advance();
+    };
+    window.speechSynthesis.speak(utterance);
+  }, 60);
 }
 
 function finishVoiceover()
@@ -255,6 +634,7 @@ function finishVoiceover()
   {
     return;
   }
+  clearVoiceTimersAndMedia(voiceover);
   voiceover.playing = false;
   voiceover.paused = false;
   voiceover.finished = true;
@@ -265,6 +645,7 @@ function finishVoiceover()
 function stopVoiceover()
 {
   voiceToken++;
+  clearVoiceTimersAndMedia(state.voiceover);
   if (speechAvailable())
   {
     window.speechSynthesis.cancel();
@@ -281,12 +662,33 @@ function pauseVoiceover()
   {
     return;
   }
-  if (speechAvailable())
-  {
-    window.speechSynthesis.pause();
-  }
   voiceover.playing = false;
   voiceover.paused = true;
+  if (voiceover.watchdogTimer)
+  {
+    clearTimeout(voiceover.watchdogTimer);
+    voiceover.watchdogTimer = null;
+  }
+  if (voiceover.speakDelayTimer)
+  {
+    clearTimeout(voiceover.speakDelayTimer);
+    voiceover.speakDelayTimer = null;
+  }
+  if (voiceover.activeAudio)
+  {
+    try
+    {
+      voiceover.activeAudio.pause();
+    }
+    catch
+    {
+    }
+  }
+  if (speechAvailable())
+  {
+    window.speechSynthesis.cancel();
+  }
+  voiceover.activeUtterance = null;
   updateVoiceoverDock();
 }
 
@@ -302,23 +704,53 @@ function resumeVoiceover()
     toggleVoiceoverMute();
     return;
   }
-  if (voiceover.blocked)
-  {
-    voiceover.blocked = false;
-    voiceover.paused = false;
-    voiceover.playing = true;
-    voiceover.token = ++voiceToken;
-    updateVoiceoverDock();
-    speakVoiceChunk(voiceover.token);
-    return;
-  }
-  if (speechAvailable())
-  {
-    window.speechSynthesis.resume();
-  }
+  voiceover.blocked = false;
   voiceover.playing = true;
   voiceover.paused = false;
+  if (voiceover.activeAudio && !voiceover.useWebSpeech)
+  {
+    voiceover.activeAudio.play().then(() =>
+    {
+      updateVoiceoverDock();
+    }).catch(() =>
+    {
+      voiceover.token = ++voiceToken;
+      playVoiceChunk(voiceover.token);
+    });
+    updateVoiceoverDock();
+    return;
+  }
+  voiceover.token = ++voiceToken;
   updateVoiceoverDock();
+  playVoiceChunk(voiceover.token);
+}
+
+function replayVoiceover()
+{
+  const voiceover = state.voiceover;
+  if (!voiceover)
+  {
+    return;
+  }
+  clearVoiceTimersAndMedia(voiceover);
+  if (speechAvailable())
+  {
+    window.speechSynthesis.cancel();
+  }
+  if (state.voiceoverMuted)
+  {
+    state.voiceoverMuted = false;
+    updateVoiceoverMuteButtons();
+  }
+  voiceover.index = 0;
+  voiceover.finished = false;
+  voiceover.blocked = false;
+  voiceover.paused = false;
+  voiceover.playing = true;
+  voiceover.current = '';
+  voiceover.token = ++voiceToken;
+  updateVoiceoverDock();
+  playVoiceChunk(voiceover.token);
 }
 
 function toggleVoiceoverPause()
@@ -345,6 +777,7 @@ function toggleVoiceoverMute()
   if (state.voiceoverMuted)
   {
     voiceToken++;
+    clearVoiceTimersAndMedia(voiceover);
     if (speechAvailable())
     {
       window.speechSynthesis.cancel();
@@ -366,7 +799,7 @@ function toggleVoiceoverMute()
     voiceover.playing = true;
     voiceover.paused = false;
     voiceover.token = ++voiceToken;
-    speakVoiceChunk(voiceover.token);
+    playVoiceChunk(voiceover.token);
   }
   updateVoiceoverDock();
   updateVoiceoverMuteButtons();
@@ -381,27 +814,49 @@ function updateVoiceoverMuteButtons()
   });
 }
 
+function syncAiListenButtons()
+{
+  document.querySelectorAll('.ai-listen-btn').forEach(btn =>
+  {
+    const key = `ai-msg-${btn.dataset.msgIndex}`;
+    const active = state.voiceover && state.voiceover.sourceKey === key && (state.voiceover.playing || state.voiceover.paused) && !state.voiceover.finished;
+    btn.textContent = active ? '⏹ Stop' : '🔊 Listen';
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+
 function updateVoiceoverDock()
 {
-  const dock = $('#pg-voiceover-dock');
-  if (!dock)
+  const root = $('#pg-voiceover-root');
+  if (!root)
   {
+    syncAiListenButtons();
     return;
   }
   const voiceover = state.voiceover;
+  document.body.classList.toggle('has-voiceover', Boolean(voiceover));
   if (!voiceover)
   {
-    dock.hidden = true;
-    dock.innerHTML = '';
+    root.innerHTML = '';
+    syncAiListenButtons();
     return;
   }
-  dock.hidden = false;
   const blocked = Boolean(voiceover.blocked);
   const status = voiceover.unsupported ? 'Not supported' : state.voiceoverMuted ? 'Muted' : blocked ? 'Tap play' : voiceover.finished ? 'Complete' : voiceover.paused ? 'Paused' : 'Playing';
-  dock.innerHTML = `<div class="voiceover-head"><span class="voiceover-dot ${voiceover.playing ? 'live' : ''}"></span><strong>Voiceover</strong><span class="voiceover-status">${status}</span><button class="voiceover-close" data-action="voiceover-stop" aria-label="Stop voiceover">×</button></div>
+  const engineLabel = voiceover.useWebSpeech ? 'Browser voice' : 'Neural HD';
+  const voiceOptions = TTS_VOICES.map(v => `<option value="${v.id}" ${state.voiceoverVoice === v.id ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
+  const rateOptions = TTS_RATES.map(r => `<option value="${r}" ${String(state.voiceoverRate) === r ? 'selected' : ''}>${r}x</option>`).join('');
+  root.innerHTML = `<div id="pg-voiceover-dock" class="voiceover-dock" role="region" aria-label="Voiceover controls">
+    <div class="voiceover-head"><span class="voiceover-dot ${voiceover.playing ? 'live' : ''}"></span><strong>Voiceover</strong><span class="voiceover-status">${esc(engineLabel)} · ${esc(status)}</span><button class="voiceover-close" data-action="voiceover-stop" aria-label="Close voiceover">×</button></div>
     <p class="voiceover-title">${esc(voiceover.title)}</p>
-    <p class="voiceover-caption">${esc(voiceover.current || (voiceover.finished ? 'Voiceover complete. Use the replay button to listen again.' : 'Press play to listen.'))}</p>
-    <div class="voiceover-actions">${voiceover.unsupported ? '' : `<button class="button compact" data-action="voiceover-toggle" ${voiceover.finished ? 'disabled' : ''}>${blocked ? '▶ Play voiceover' : voiceover.paused ? '▶ Resume' : '❚❚ Pause'}</button><button class="button secondary compact" data-action="voiceover-mute" aria-pressed="${state.voiceoverMuted}">${state.voiceoverMuted ? 'Unmute' : 'Mute'}</button>`}<button class="button secondary compact" data-action="voiceover-stop">Stop</button></div>`;
+    <p class="voiceover-caption">${esc(voiceover.current || (voiceover.finished ? 'Voiceover complete. Press Replay to listen again.' : 'Press play to listen.'))}</p>
+    <div class="voiceover-actions">${voiceover.unsupported ? '' : `<button class="button compact" data-action="voiceover-toggle" ${voiceover.finished ? 'disabled' : ''}>${blocked ? '▶ Play voiceover' : voiceover.paused ? '▶ Resume' : '❚❚ Pause'}</button><button class="button secondary compact" data-action="voiceover-replay">↺ Replay</button><button class="button secondary compact" data-action="voiceover-mute" aria-pressed="${state.voiceoverMuted}">${state.voiceoverMuted ? 'Unmute' : 'Mute'}</button>`}<button class="button secondary compact" data-action="voiceover-stop">Close</button></div>
+    <div class="voiceover-controls-row">
+      <div class="voiceover-select-wrap"><label for="pg-voiceover-voice">Voice</label><select id="pg-voiceover-voice" class="voiceover-select">${voiceOptions}</select></div>
+      <div class="voiceover-select-wrap"><label for="pg-voiceover-rate">Speed</label><select id="pg-voiceover-rate" class="voiceover-select">${rateOptions}</select></div>
+    </div>
+  </div>`;
+  syncAiListenButtons();
 }
 
 function scamStorySections()
@@ -532,7 +987,7 @@ function buildAgentReportSections(agent, query)
   {
     return [
       {
-        title: 'Agent record not found',
+        title: 'Verification verdict: not found',
         text: `The name or Agent ID ${query} was not found in the one thousand agent field registry. Do not hand over money, documents or personal details to this person.`
       },
       {
@@ -541,8 +996,13 @@ function buildAgentReportSections(agent, query)
       }
     ];
   }
-  const sections = [];
-  let history = `${agent.name}. Agent ID ${agent.id}. Registered since ${agent.licensedSince}. Branch: ${agent.branch}. Current registry status: ${AGENT_STATUS_LABEL(agent.status)}. Complaints on record: ${agent.complaintCount}.`;
+  const sections = [
+    {
+      title: `Verification verdict: ${agent.status.replaceAll('_', ' ')}`,
+      text: `${agent.name}, Agent ID ${agent.id}, is ${AGENT_STATUS_LABEL(agent.status)}. ${adviceSpeech(agent)}`
+    }
+  ];
+  let history = `${agent.name}. Agent ID ${agent.id}. Registered since ${agent.licensedSince}. Branch: ${agent.branch}. Complaints on record: ${agent.complaintCount}.`;
   if (agent.complaintCount === 0)
   {
     history += ' There are no complaints from previous customers, and no fake bonus, advance fee or policy stacking complaints.';
@@ -562,7 +1022,6 @@ function buildAgentReportSections(agent, query)
   {
     sections.push({ title: 'Modus operandi on record', text: agent.modusOperandi.map((item, index) => `Pattern ${index + 1}: ${item.title}. ${item.detail}`).join(' ') });
   }
-  sections.push({ title: 'Recommendation', text: adviceSpeech(agent) });
   return sections;
 }
 
@@ -586,12 +1045,17 @@ function playPlansVoiceover()
 
 function speakAgentReport(agent, query)
 {
-  const sections = [...scamStorySections(), ...buildAgentReportSections(agent, query)];
+  const sections = buildAgentReportSections(agent, query);
   if (state.agentLookup)
   {
     state.agentLookup.sections = sections;
   }
   startVoiceover('Field-agent verification', sections);
+}
+
+function speakScamStory()
+{
+  startVoiceover('Fake bonus scam awareness story', scamStorySections());
 }
 
 function speakPurchaseInstructions(plan, activeCount, verifiedAgent)
@@ -722,7 +1186,7 @@ function agentLookupResult(lookup)
     ${modusBlock}
     ${filed}
     ${lookup.sections ? `<details class="voiceover-transcript"><summary>Read the voiceover transcript</summary>${voiceoverTranscript(lookup.sections)}</details>` : ''}
-    <div class="button-row"><button class="button" data-action="agent-replay" data-id="${esc(agent.id)}">▶ Replay voiceover report</button><button class="button secondary" data-action="complaint-open" data-id="${esc(agent.id)}">File a complaint about this agent</button></div>
+    <div class="button-row"><button class="button" data-action="agent-replay" data-id="${esc(agent.id)}">▶ Replay verification verdict</button><button class="button secondary" type="button" data-action="voiceover-scam-story">🔊 Listen to Scam Awareness Story</button><button class="button secondary" data-action="complaint-open" data-id="${esc(agent.id)}">File a complaint about this agent</button></div>
   </div>`;
 }
 
@@ -730,10 +1194,10 @@ function agentVerificationCard()
 {
   const count = state.agentRegistry?.summary?.total || 0;
   return `<section class="card agent-verify-card" id="agent-verification">
-    <div class="card-top"><div><p class="eyebrow">FIELD-AGENT VERIFICATION</p><h2>Verify the agent visiting you.</h2><p>Enter the agent’s full name or Agent ID. The voiceover will first explain the 25-year fake-bonus-claim fraud, then read the agent’s complaint history and tell you whether it is safe to proceed.</p></div><span class="tag">${count ? `${count.toLocaleString('en-IN')} agents` : '1,000 agents'}</span></div>
+    <div class="card-top"><div><p class="eyebrow">FIELD-AGENT VERIFICATION</p><h2>Verify the agent visiting you.</h2><p>Enter the agent’s full name or Agent ID. The voiceover announces the verification verdict (CLEAR or FLAGGED) immediately, followed by complaint history. You can also listen to the full scam awareness story separately.</p></div><span class="tag">${count ? `${count.toLocaleString('en-IN')} agents` : '1,000 agents'}</span></div>
     <form id="agent-verify-form">
       <div class="field"><label for="agent-name">Agent name or Agent ID</label><input id="agent-name" name="agent" value="${esc(state.agentLookup?.query || '')}" placeholder="Type the agent’s full name or ID (for example PG-0042)" required minlength="3" maxlength="120" autocomplete="off"><small>The registry loads only when you verify an agent. Agents assigned inside PolicyGuard — Ananya Rao (PG-0001) and Vikram Shah (PG-0002) — are verified and clear.</small></div>
-      <div class="button-row"><button class="button" type="submit">Verify agent and play report</button><button class="button secondary" type="button" data-action="agent-demo" data-agent="PG-0001">Try a clear agent</button><button class="button secondary" type="button" data-action="agent-demo" data-agent="PG-0042">Try a flagged agent</button></div>
+      <div class="button-row"><button class="button" type="submit">Verify agent and play report</button><button class="button secondary" type="button" data-action="agent-demo" data-agent="PG-0001">Try a clear agent</button><button class="button secondary" type="button" data-action="agent-demo" data-agent="PG-0042">Try a flagged agent</button><button class="button secondary" type="button" data-action="voiceover-scam-story">🔊 Listen to Scam Awareness Story</button></div>
     </form>
     ${state.agentRegistryError ? `<div class="notice error">${esc(state.agentRegistryError)}</div>` : ''}
     ${agentLookupResult(state.agentLookup)}
@@ -774,7 +1238,7 @@ async function verifyAgentById(id)
     toast('That field-agent record could not be found.', true);
     return;
   }
-  const sections = [...scamStorySections(), ...buildAgentReportSections(agent, agent.name)];
+  const sections = buildAgentReportSections(agent, agent.name);
   state.agentLookup = { query: agent.name, agent, matches: [agent], notFound: false, sections, complaintFiled: null };
   render();
   startVoiceover('Field-agent verification', sections);
@@ -810,6 +1274,7 @@ function openComplaintDialog(agent)
         category,
         details
       });
+      skipNextDialogCloseStop = true;
       $('#dialog').close();
       dialogAction = null;
       if (state.agentLookup)
@@ -878,10 +1343,13 @@ let state =
   complaintsLoaded: false,
   voiceover: null,
   voiceoverMuted: false,
+  voiceoverVoice: loadTtsPref('pg-tts-voice', 'en-IN-NeerjaNeural'),
+  voiceoverRate: Number(loadTtsPref('pg-tts-rate', '1.0')) || 1.0,
+  aiAutoRead: loadTtsPref('pg-ai-autoread', 'false') === 'true',
   voiceoverAutoKey: '',
   viewVisit: 0
 };
-let refreshing = false, toastTimer, dialogAction;
+let refreshing = false, toastTimer, dialogAction, skipNextDialogCloseStop = false;
 let accessEvents, accessUser;
 
 function watchAccess()
@@ -1049,7 +1517,8 @@ function shell(content)
   const user = state.user;
   const nav = navItems();
   const label = nav.find(item => item[0] === state.view)?.[1] || (state.view === 'manager-oversight' ? 'Manager Oversight' : state.view === 'partner-firewall' ? 'Partner Firewall' : state.view === 'ai-operations' ? 'AI Operations' : 'Policy details');
-  $('#app').innerHTML = `<aside class="sidebar">${brand}<p class="eyebrow">YOUR WORKSPACE</p><nav class="nav" aria-label="Workspace">${nav.map(([view, name, icon]) => `<button data-action="nav" data-view="${view}" class="${state.view === view ? 'active' : ''}"><span>${icon}</span>${name}${view === 'notifications' && state.notifications.some(item => !item.read) ? '<b class="badge-count">•</b>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><p>Sahana Life<br>Academic insurance application</p><span class="environment"><span class="dot"></span>Two local Ethereum chains</span></div></aside><div class="main-wrap"><header class="app-header"><span class="breadcrumb">Workspace / <strong>${esc(label)}</strong></span><div class="profile-chip"><span class="avatar">${esc(user.name[0])}</span><div><strong>${esc(user.name)}</strong><small>${esc(user.role)}</small></div>${action('logout', 'Sign out', '', 'link')}</div></header><main class="workspace">${state.operation ? `<div class="operation-banner" role="status"><span class="spinner"></span><span id="operation-state">${esc(state.operation.label || 'Your action is being confirmed and synchronised across both chains…')}</span></div>` : ''}${content}${user.role === 'customer' ? `<button class="floating-ai-button" data-action="nav" data-view="assistant" title="Ask AI Assistant / Verify Scam Claim" aria-label="Ask AI Assistant / Verify Scam Claim"><span>Ask AI Assistant / Verify Scam Claim</span></button>` : ''}<footer class="workspace-footer"><span>PolicyGuard · Local academic environment · test funds</span><span>Personal details stay off-chain.</span></footer></main>${user.role === 'customer' ? '<div id="pg-voiceover-dock" class="voiceover-dock" role="region" aria-label="Voiceover controls" hidden></div>' : ''}</div>`;
+  $('#app').innerHTML = `<aside class="sidebar">${brand}<p class="eyebrow">YOUR WORKSPACE</p><nav class="nav" aria-label="Workspace">${nav.map(([view, name, icon]) => `<button data-action="nav" data-view="${view}" class="${state.view === view ? 'active' : ''}"><span>${icon}</span>${name}${view === 'notifications' && state.notifications.some(item => !item.read) ? '<b class="badge-count">•</b>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><p>Sahana Life<br>Academic insurance application</p><span class="environment"><span class="dot"></span>Two local Ethereum chains</span></div></aside><div class="main-wrap"><header class="app-header"><span class="breadcrumb">Workspace / <strong>${esc(label)}</strong></span><div class="profile-chip"><span class="avatar">${esc(user.name[0])}</span><div><strong>${esc(user.name)}</strong><small>${esc(user.role)}</small></div>${action('logout', 'Sign out', '', 'link')}</div></header><main class="workspace">${state.operation ? `<div class="operation-banner" role="status"><span class="spinner"></span><span id="operation-state">${esc(state.operation.label || 'Your action is being confirmed and synchronised across both chains…')}</span></div>` : ''}${content}${user.role === 'customer' ? `<button class="floating-ai-button" data-action="nav" data-view="assistant" title="Ask AI Assistant / Verify Scam Claim" aria-label="Ask AI Assistant / Verify Scam Claim"><span>Ask AI Assistant / Verify Scam Claim</span></button>` : ''}<footer class="workspace-footer"><span>PolicyGuard · Local academic environment · test funds</span><span>Personal details stay off-chain.</span></footer></main></div>`;
+  document.body.dataset.view = state.view;
   labelQuickChips();
   tickCountdowns();
   updateVoiceoverDock();
@@ -1122,7 +1591,7 @@ function overview()
 function plansView()
 {
   const customer = state.user.role === 'customer';
-  const voiceoverCard = customer ? `<section class="card voiceover-card"><div class="card-top"><div><p class="eyebrow">VOICEOVER GUIDANCE · ENGLISH — INDIA</p><h3>Listen to the plan guidance and the anti-scam warning.</h3><p>The voiceover explains the three plans, why no policy can unlock another, and what happens on early cancellation. It starts automatically when this page opens.</p></div><span class="tag">Voiceover</span></div><div class="button-row"><button class="button" type="button" data-action="voiceover-plans">▶ Play plans voiceover</button><button class="button secondary" type="button" data-action="voiceover-stop">Stop</button><button class="button secondary" type="button" data-action="voiceover-mute" aria-pressed="${state.voiceoverMuted}">${state.voiceoverMuted ? 'Unmute' : 'Mute'}</button></div><details class="voiceover-transcript"><summary>Read the voiceover transcript</summary>${voiceoverTranscript(planVoiceoverSections())}</details></section>` : '';
+  const voiceoverCard = customer ? `<section class="card voiceover-card"><div class="card-top"><div><p class="eyebrow">VOICEOVER GUIDANCE · NEURAL HD</p><h3>Listen to the plan guidance and the anti-scam warning.</h3><p>Hear a clear overview of the three plans, why no policy can unlock another, and what happens on early cancellation.</p></div><span class="tag">Voiceover</span></div><div class="button-row"><button class="button" type="button" data-action="voiceover-plans">🔊 Listen to Plan Guide</button><button class="button secondary" type="button" data-action="voiceover-scam-story">🔊 Listen to Scam Awareness Story</button><button class="button secondary" type="button" data-action="voiceover-stop">Stop</button><button class="button secondary" type="button" data-action="voiceover-mute" aria-pressed="${state.voiceoverMuted}">${state.voiceoverMuted ? 'Unmute' : 'Mute'}</button></div><details class="voiceover-transcript"><summary>Read the voiceover transcript</summary>${voiceoverTranscript(planVoiceoverSections())}</details></section>` : '';
   return (customer ? antiScamBanner() : '') +
     heading('A plan for what comes next.', 'Fixed terms. A clear annual schedule. No extra policy needed to unlock your benefits.') +
     voiceoverCard +
@@ -1261,6 +1730,7 @@ function assistantView()
     <div class="ai-meta-bar">
       <span class="tag ai-model-badge">Qwen 3.8 27B · Groq Free Tier · Grounded on Chain 1337 &amp; 1338</span>
       <span class="tag ${live ? 'ready' : 'fallback'}">${live ? 'Groq Live Mode' : 'Offline Deterministic Guardrail'}</span>
+      <label class="ai-autoread-toggle"><input type="checkbox" id="ai-autoread-toggle" ${state.aiAutoRead ? 'checked' : ''}>Auto-read replies</label>
       <button class="button secondary compact" data-action="clear-ai">Clear Chat History</button>
     </div>
     <div class="notice">
@@ -1275,12 +1745,15 @@ function assistantView()
       <button class="chip" data-action="ask-quick" data-prompt="How does my Auto-Pay protection work?">Auto-Pay safety rules</button>
     </div>
     <div class="chat-thread" id="chat-thread">
-      ${history.length ? history.map(m => `
+      ${history.length ? history.map((m, idx) =>
+      {
+        const isListening = state.voiceover && state.voiceover.sourceKey === `ai-msg-${idx}` && (state.voiceover.playing || state.voiceover.paused) && !state.voiceover.finished;
+        return `
         <div class="chat-msg ${m.role}">
-          <div class="chat-sender">${m.role === 'user' ? 'You' : 'PolicyGuard AI (Qwen 3.8 27B)'} ${m.deliveryMode ? `<small class="delivery-badge">${m.deliveryMode === 'GROQ_LIVE' ? 'Groq Live' : 'Safe Guardrail'}</small>` : ''}</div>
+          <div class="chat-sender">${m.role === 'user' ? 'You' : 'PolicyGuard AI (Qwen 3.8 27B)'} ${m.deliveryMode ? `<small class="delivery-badge">${m.deliveryMode === 'GROQ_LIVE' ? 'Groq Live' : 'Safe Guardrail'}</small>` : ''}${m.role === 'assistant' ? `<button type="button" class="ai-listen-btn" data-action="ai-listen" data-msg-index="${idx}" aria-pressed="${isListening}">${isListening ? '⏹ Stop' : '🔊 Listen'}</button>` : ''}</div>
           <div class="chat-text">${aiText(m.content)}</div>
-        </div>
-      `).join('') : '<div class="empty"><p>No messages yet. Ask a question or click a quick doubt above.</p></div>'}
+        </div>`;
+      }).join('') : '<div class="empty"><p>No messages yet. Ask a question or click a quick doubt above.</p></div>'}
     </div>
     <form id="chat-form" class="chat-form">
       <input type="text" id="chat-input" name="message" placeholder="Ask about policy isolation, bonuses, or verify an agent claim…" maxlength="1200" required autocomplete="off">
@@ -1706,15 +2179,6 @@ function render()
     'ai-operations': aiAgentOperationsView
   };
   shell((views[state.view] || overview)());
-  if (state.user.role === 'customer' && state.view === 'plans')
-  {
-    const autoKey = `plans:${state.viewVisit}`;
-    if (state.voiceoverAutoKey !== autoKey)
-    {
-      state.voiceoverAutoKey = autoKey;
-      playPlansVoiceover();
-    }
-  }
 }
 
 function tickCountdowns()
@@ -2044,7 +2508,7 @@ document.addEventListener('submit', async event =>
       const result = findAgents(query);
       if (result.agent)
       {
-        const sections = [...scamStorySections(), ...buildAgentReportSections(result.agent, query)];
+        const sections = buildAgentReportSections(result.agent, query);
         state.agentLookup = { query, agent: result.agent, matches: [result.agent], notFound: false, sections, complaintFiled: null };
         render();
         startVoiceover('Field-agent verification', sections);
@@ -2065,7 +2529,7 @@ document.addEventListener('submit', async event =>
         const sections = buildAgentReportSections(null, query);
         state.agentLookup = { query, agent: null, matches: [], notFound: true, sections, complaintFiled: null };
         render();
-        startVoiceover('Field-agent verification', [...scamStorySections(), ...sections]);
+        startVoiceover('Field-agent verification', sections);
       }
       document.querySelector('.agent-result')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
@@ -2113,6 +2577,11 @@ document.addEventListener('submit', async event =>
       {
         const result = await api('/customer/assistant/chat', { message: msg });
         state.aiHistory.push({ role: 'assistant', content: result.reply, modelUsed: result.modelUsed, deliveryMode: result.deliveryMode });
+        if (state.aiAutoRead && result.reply)
+        {
+          const idx = state.aiHistory.length - 1;
+          startVoiceover('AI Protector reply', [{ title: 'PolicyGuard AI', text: result.reply }], { sourceKey: `ai-msg-${idx}` });
+        }
       }
       catch (err)
       {
@@ -2167,6 +2636,32 @@ document.addEventListener('change', event =>
     {
       interval.style.display = mode === 'CUSTOM_INTERVAL' ? '' : 'none';
     }
+  }
+  if (event.target.id === 'pg-voiceover-voice')
+  {
+    state.voiceoverVoice = event.target.value;
+    saveTtsPref('pg-tts-voice', state.voiceoverVoice);
+    if (state.voiceover && !state.voiceover.finished && !state.voiceover.paused)
+    {
+      state.voiceover.useWebSpeech = false;
+      state.voiceover.token = ++voiceToken;
+      playVoiceChunk(state.voiceover.token);
+    }
+  }
+  if (event.target.id === 'pg-voiceover-rate')
+  {
+    state.voiceoverRate = Number(event.target.value) || 1.0;
+    saveTtsPref('pg-tts-rate', state.voiceoverRate);
+    if (state.voiceover && !state.voiceover.finished && !state.voiceover.paused)
+    {
+      state.voiceover.token = ++voiceToken;
+      playVoiceChunk(state.voiceover.token);
+    }
+  }
+  if (event.target.id === 'ai-autoread-toggle')
+  {
+    state.aiAutoRead = Boolean(event.target.checked);
+    saveTtsPref('pg-ai-autoread', state.aiAutoRead);
   }
 });
 
@@ -2344,6 +2839,10 @@ document.addEventListener('click', async event =>
     {
       playPlansVoiceover();
     }
+    if (name === 'voiceover-scam-story')
+    {
+      speakScamStory();
+    }
     if (name === 'voiceover-stop')
     {
       stopVoiceover();
@@ -2355,6 +2854,10 @@ document.addEventListener('click', async event =>
     if (name === 'voiceover-toggle')
     {
       toggleVoiceoverPause();
+    }
+    if (name === 'voiceover-replay')
+    {
+      replayVoiceover();
     }
     if (name === 'agent-demo')
     {
@@ -2369,12 +2872,21 @@ document.addEventListener('click', async event =>
       const agent = state.agentRegistry?.agents.find(item => item.id === button.dataset.id) || state.agentLookup?.agent;
       if (agent)
       {
-        const sections = [...scamStorySections(), ...buildAgentReportSections(agent, agent.name)];
-        if (state.agentLookup)
-        {
-          state.agentLookup.sections = sections;
-        }
-        startVoiceover('Field-agent verification', sections);
+        speakAgentReport(agent, agent.name);
+      }
+    }
+    if (name === 'ai-listen')
+    {
+      const idx = Number(button.dataset.msgIndex);
+      const msg = state.aiHistory?.[idx];
+      const key = `ai-msg-${idx}`;
+      if (state.voiceover && state.voiceover.sourceKey === key && !state.voiceover.finished)
+      {
+        stopVoiceover();
+      }
+      else if (msg?.content)
+      {
+        startVoiceover('AI Protector reply', [{ title: 'PolicyGuard AI', text: msg.content }], { sourceKey: key });
       }
     }
     if (name === 'complaint-open')
@@ -2470,6 +2982,11 @@ document.addEventListener('click', async event =>
       {
         const result = await api('/customer/assistant/chat', { message: prompt });
         state.aiHistory.push({ role: 'assistant', content: result.reply, modelUsed: result.modelUsed, deliveryMode: result.deliveryMode });
+        if (state.aiAutoRead && result.reply)
+        {
+          const idx = state.aiHistory.length - 1;
+          startVoiceover('AI Protector reply', [{ title: 'PolicyGuard AI', text: result.reply }], { sourceKey: `ai-msg-${idx}` });
+        }
       }
       catch (err)
       {
@@ -2639,6 +3156,14 @@ window.addEventListener('popstate', () =>
   clearPrivate();
   initialise();
 });
+window.addEventListener('beforeunload', () =>
+{
+  stopVoiceover();
+});
+window.addEventListener('pagehide', () =>
+{
+  stopVoiceover();
+});
 window.addEventListener('pageshow', event =>
 {
   if (event.persisted)
@@ -2650,6 +3175,12 @@ window.addEventListener('pageshow', event =>
 $('#dialog').addEventListener('close', () =>
 {
   dialogAction = null;
+  if (skipNextDialogCloseStop)
+  {
+    skipNextDialogCloseStop = false;
+    return;
+  }
+  stopVoiceover();
 });
 $('#dialog').addEventListener('cancel', () =>
 {

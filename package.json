@@ -13,6 +13,7 @@
   "dependencies": {
     "ethers": "6.15.0",
     "ganache": "7.9.2",
+    "msedge-tts": "^2.1.1",
     "solc": "0.8.30"
   }
 }

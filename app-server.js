@@ -6,6 +6,7 @@ const { sha256, toUtf8Bytes } = require('ethers');
 const { createApplication, PLANS, cleanError } = require('./lib/application');
 const { checkPassword, digest } = require('./lib/storage');
 const { checkLinks } = require('./lib/network');
+const { VOICES, DEFAULT_VOICE, synthesizeSpeech } = require('./lib/tts');
 
 function fault(status, message)
 {
@@ -438,6 +439,58 @@ async function createServer(options = {})
       fault(404, 'Assistant endpoint not found.');
     }
 
+    if (route === '/tts/voices' && method === 'GET')
+    {
+      if (!user)
+      {
+        fault(401, 'Please sign in.');
+      }
+      return { voices: VOICES, defaultVoice: DEFAULT_VOICE || 'en-IN-NeerjaNeural' };
+    }
+
+    if (route === '/tts' && method === 'POST')
+    {
+      if (!user)
+      {
+        fault(401, 'Please sign in.');
+      }
+      if (!body || typeof body.text !== 'string' || !body.text.trim())
+      {
+        fault(400, 'Text is required for speech synthesis.');
+      }
+      if (body.text.trim().length > 2500)
+      {
+        fault(400, 'Text too long for speech synthesis (maximum 2500 characters).');
+      }
+      try
+      {
+        const result = await synthesizeSpeech({
+          text: body.text,
+          voice: body.voice,
+          rate: body.rate
+        });
+        response.writeHead(200, {
+          'Content-Type': result.contentType || 'audio/mpeg',
+          'Content-Length': result.audioBuffer.length,
+          'X-TTS-Voice': result.voice,
+          'X-TTS-Cached': result.cached ? '1' : '0'
+        });
+        response.end(result.audioBuffer);
+        context.rawSent = true;
+        return null;
+      }
+      catch (err)
+      {
+        if (err && err.status === 400)
+        {
+          throw err;
+        }
+        console.warn(`[TTS] Neural synthesis failed, signaling browser fallback: ${cleanError(err)}`);
+        context.status = 503;
+        return { error: 'TTS service unavailable', fallback: 'browser' };
+      }
+    }
+
     const autoPayMatch = /^\/customer\/policies\/(0x[a-fA-F0-9]{64})\/autopay(?:\/(run-now))?$/.exec(route);
     if (autoPayMatch)
     {
@@ -821,7 +874,7 @@ async function createServer(options = {})
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
-    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     try
     {
       if (!allowed.includes(request.headers.host))
@@ -886,7 +939,10 @@ async function createServer(options = {})
             fault(403, 'Customer access has been removed.');
           }
         }
-        send(response, context.status || 200, result);
+        if (!context.rawSent)
+        {
+          send(response, context.status || 200, result);
+        }
         return;
       }
       const assets = { '/portal.js': ['portal.js', 'text/javascript'], '/portal.css': ['portal.css', 'text/css'], '/agents.json': ['agents.json', 'application/json'] };

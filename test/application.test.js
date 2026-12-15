@@ -755,4 +755,20 @@ describe('PolicyGuard persistent application acceptance', () =>
     assert.equal(clear.status, 202, JSON.stringify(clear.data));
     await instance.app.drain();
   });
+  it('normalises speech text for TTS and exposes Edge Neural TTS voices', async () =>
+  {
+    const { normalizeTextForSpeech, VOICES, DEFAULT_VOICE } = require('../lib/tts');
+    const normalized = normalizeTextForSpeech('**Policy PG-0042**: ₹5,00,000 bonus under IRDAI & DPDP rules (`LIC`).');
+    assert.ok(!normalized.includes('**'));
+    assert.ok(!normalized.includes('`'));
+    assert.match(normalized, /5 lakh rupees/i);
+    assert.match(normalized, /I R D A I/);
+    assert.match(normalized, /D P D P/);
+
+    const voicesRes = await request(clara, '/tts/voices');
+    assert.equal(voicesRes.status, 200, JSON.stringify(voicesRes.data));
+    assert.equal(voicesRes.data.defaultVoice, DEFAULT_VOICE);
+    assert.ok(Array.isArray(voicesRes.data.voices) && voicesRes.data.voices.length >= 4);
+    assert.ok(voicesRes.data.voices.some(v => v.id === 'en-IN-NeerjaNeural' && VOICES.some(x => x.id === v.id)));
+  });
 });
