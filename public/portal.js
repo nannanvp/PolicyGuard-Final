@@ -1328,6 +1328,7 @@ let state =
   autoPay: null,
   aiHistory: [],
   aiStatus: null,
+  aiSending: false,
   aiKeyModal: false,
   managerData: null,
   resignationProgress:
@@ -1428,6 +1429,7 @@ function clearPrivate()
   state.autoPay = null;
   state.aiHistory = [];
   state.aiStatus = null;
+  state.aiSending = false;
   state.aiKeyModal = false;
   state.managerData = null;
   state.resignationProgress =
@@ -1516,8 +1518,15 @@ function shell(content)
 {
   const user = state.user;
   const nav = navItems();
+  const prevThread = $('#chat-thread');
+  const prevChatScrollTop = prevThread ? prevThread.scrollTop : null;
   const label = nav.find(item => item[0] === state.view)?.[1] || (state.view === 'manager-oversight' ? 'Manager Oversight' : state.view === 'partner-firewall' ? 'Partner Firewall' : state.view === 'ai-operations' ? 'AI Operations' : 'Policy details');
   $('#app').innerHTML = `<aside class="sidebar">${brand}<p class="eyebrow">YOUR WORKSPACE</p><nav class="nav" aria-label="Workspace">${nav.map(([view, name, icon]) => `<button data-action="nav" data-view="${view}" class="${state.view === view ? 'active' : ''}"><span>${icon}</span>${name}${view === 'notifications' && state.notifications.some(item => !item.read) ? '<b class="badge-count">•</b>' : ''}</button>`).join('')}</nav><div class="sidebar-bottom"><p>Sahana Life<br>Academic insurance application</p><span class="environment"><span class="dot"></span>Two local Ethereum chains</span></div></aside><div class="main-wrap"><header class="app-header"><span class="breadcrumb">Workspace / <strong>${esc(label)}</strong></span><div class="profile-chip"><span class="avatar">${esc(user.name[0])}</span><div><strong>${esc(user.name)}</strong><small>${esc(user.role)}</small></div>${action('logout', 'Sign out', '', 'link')}</div></header><main class="workspace">${state.operation ? `<div class="operation-banner" role="status"><span class="spinner"></span><span id="operation-state">${esc(state.operation.label || 'Your action is being confirmed and synchronised across both chains…')}</span></div>` : ''}${content}${user.role === 'customer' ? `<button class="floating-ai-button" data-action="nav" data-view="assistant" title="Ask AI Assistant / Verify Scam Claim" aria-label="Ask AI Assistant / Verify Scam Claim"><span>Ask AI Assistant / Verify Scam Claim</span></button>` : ''}<footer class="workspace-footer"><span>PolicyGuard · Local academic environment · test funds</span><span>Personal details stay off-chain.</span></footer></main></div>`;
+  const nextThread = $('#chat-thread');
+  if (nextThread && prevChatScrollTop !== null)
+  {
+    nextThread.scrollTop = prevChatScrollTop;
+  }
   document.body.dataset.view = state.view;
   labelQuickChips();
   tickCountdowns();
@@ -1712,12 +1721,98 @@ function policyView()
     <section class="card"><h3>Policy & assignment history</h3><ol class="history">${p.events.slice().reverse().map(event => `<li><strong>${esc(event.name.replace(/([a-z])([A-Z])/g, '$1 $2'))}</strong><small>${esc(event.chain)} chain · Block ${event.block_number}</small><p>${event.args.amount ? `Payment ${money(event.args.amount)}. ` : ''}${event.args.fee ? `Fee ${money(event.args.fee)}; refund ${money(event.args.refund)}. ` : ''}${event.relay ? `Cross-chain update: ${esc(event.relay.state)}.` : ''}</p>${action('transaction', short(event.tx_hash), `data-hash="${event.tx_hash}" data-chain="${event.chain}"`, 'hash-link')}${event.relay?.tx_hash ? ` <small>→</small> ${action('transaction', short(event.relay.tx_hash), `data-hash="${event.relay.tx_hash}" data-chain="${event.relay.destination}"`, 'hash-link')}` : ''}</li>`).join('')}</ol></section></div><aside>${!customer ? `<section class="card"><p class="eyebrow">CUSTOMER DETAILS</p><h3>${esc(p.holder.name)}</h3><p>${esc(p.holder.email)}<br>${esc(p.holder.phone)}</p><small>Username: ${esc(p.holder.username)}</small></section>` : ''}${contact(p.currentAgent, 'CURRENT SERVICING AGENT')}${contact(p.originalAgent, 'ORIGINAL ONBOARDING AGENT')}<div class="notice warning">The original onboarding record is preserved. A replacement agent does not change your premium, bonus or maturity date.</div></aside></div>`;
 }
 
+function aiInline(escapedText)
+{
+  return escapedText
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+}
+
 function aiText(value)
 {
-  return esc(value)
-    .replace(/^[-*]\s+/gm, '• ')
-    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-    .replace(/\n/g, '<br>');
+  const lines = esc(String(value || '').replace(/\r\n?/g, '\n').trim()).split('\n');
+  const html = [];
+  let listType = null;
+  let paragraph = [];
+
+  function flushParagraph()
+  {
+    if (!paragraph.length)
+    {
+      return;
+    }
+    html.push(`<p>${aiInline(paragraph.join('<br>'))}</p>`);
+    paragraph = [];
+  }
+
+  function flushList()
+  {
+    if (!listType)
+    {
+      return;
+    }
+    html.push(`</${listType}>`);
+    listType = null;
+  }
+
+  for (const rawLine of lines)
+  {
+    const line = rawLine.trim();
+    if (!line)
+    {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+    if (/^-{3,}$/.test(line))
+    {
+      flushParagraph();
+      flushList();
+      html.push('<hr class="ai-hr">');
+      continue;
+    }
+    const headingMatch = /^#{1,4}\s+(.+)$/.exec(line);
+    if (headingMatch)
+    {
+      flushParagraph();
+      flushList();
+      html.push(`<h4 class="ai-heading">${aiInline(headingMatch[1])}</h4>`);
+      continue;
+    }
+    const ulMatch = /^(?:[-*]|•)\s+(.+)$/.exec(line);
+    if (ulMatch)
+    {
+      flushParagraph();
+      if (listType !== 'ul')
+      {
+        flushList();
+        listType = 'ul';
+        html.push('<ul class="ai-list">');
+      }
+      html.push(`<li>${aiInline(ulMatch[1])}</li>`);
+      continue;
+    }
+    const olMatch = /^\d+[.)]\s+(.+)$/.exec(line);
+    if (olMatch)
+    {
+      flushParagraph();
+      if (listType !== 'ol')
+      {
+        flushList();
+        listType = 'ol';
+        html.push('<ol class="ai-list">');
+      }
+      html.push(`<li>${aiInline(olMatch[1])}</li>`);
+      continue;
+    }
+    flushList();
+    paragraph.push(line);
+  }
+
+  flushParagraph();
+  flushList();
+  return html.join('');
 }
 
 function assistantView()
@@ -1785,10 +1880,11 @@ function assistantView()
           <div class="chat-text">${aiText(m.content)}</div>
         </div>`;
       }).join('') : '<div class="empty"><p>No messages yet. Ask a question or click a quick doubt above.</p></div>'}
+      ${state.aiSending ? '<div class="chat-msg assistant thinking"><div class="chat-sender">PolicyGuard AI <small class="delivery-badge">Generating reply…</small></div><div class="chat-text"><p><span class="spinner" style="display:inline-block;vertical-align:middle;margin-right:8px"></span>Checking your on-chain records…</p></div></div>' : ''}
     </div>
     <form id="chat-form" class="chat-form">
-      <input type="text" id="chat-input" name="message" placeholder="Ask about policy isolation, bonuses, or verify an agent claim…" maxlength="1200" required autocomplete="off">
-      <button class="button" type="submit">Ask Assistant</button>
+      <input type="text" id="chat-input" name="message" placeholder="Ask about policy isolation, bonuses, or verify an agent claim…" maxlength="1200" required autocomplete="off" ${state.aiSending ? 'disabled' : ''}>
+      <button class="button" type="submit" ${state.aiSending ? 'disabled' : ''}>${state.aiSending ? 'Thinking…' : 'Ask Assistant'}</button>
     </form>
   </div>`;
 }
@@ -2226,6 +2322,10 @@ function tickCountdowns()
 
 function uiBusy()
 {
+  if (state.view === 'assistant' || state.aiSending)
+  {
+    return true;
+  }
   if ($('#dialog').open)
   {
     return true;
@@ -2311,7 +2411,7 @@ async function refreshData(renderAfter = true)
       state.view = 'policies';
     }
   }
-  if (state.view === 'assistant' && state.user.role === 'customer')
+  if (state.view === 'assistant' && state.user.role === 'customer' && !state.aiSending)
   {
     const ai = await api('/customer/assistant/history').catch(() => null);
     if (ai)
@@ -2486,6 +2586,47 @@ async function poll()
   }
 }
 
+async function sendAiMessage(message)
+{
+  const msg = String(message || '').trim();
+  if (!msg || state.aiSending)
+  {
+    return;
+  }
+  state.aiSending = true;
+  state.aiHistory.push({ role: 'user', content: msg });
+  render();
+  const thread = $('#chat-thread');
+  if (thread)
+  {
+    thread.scrollTop = thread.scrollHeight;
+  }
+  try
+  {
+    const result = await api('/customer/assistant/chat', { message: msg });
+    state.aiHistory.push({ role: 'assistant', content: result.reply, modelUsed: result.modelUsed, deliveryMode: result.deliveryMode });
+    if (state.aiAutoRead && result.reply)
+    {
+      const idx = state.aiHistory.length - 1;
+      startVoiceover('AI Protector reply', [{ title: 'PolicyGuard AI', text: result.reply }], { sourceKey: `ai-msg-${idx}` });
+    }
+  }
+  catch (err)
+  {
+    state.aiHistory.push({ role: 'assistant', content: `Error: ${err.message}`, deliveryMode: 'LOCAL_SAFE_FALLBACK' });
+  }
+  finally
+  {
+    state.aiSending = false;
+  }
+  render();
+  const threadAfter = $('#chat-thread');
+  if (threadAfter)
+  {
+    threadAfter.scrollTop = threadAfter.scrollHeight;
+  }
+}
+
 document.addEventListener('submit', async event =>
 {
   const form = event.target;
@@ -2591,39 +2732,13 @@ document.addEventListener('submit', async event =>
     else if (form.id === 'chat-form')
     {
       const input = $('#chat-input');
-      const msg = input.value.trim();
+      const msg = input ? input.value.trim() : '';
       if (!msg)
       {
         return;
       }
       input.value = '';
-      state.aiHistory.push({ role: 'user', content: msg });
-      render();
-      const thread = $('#chat-thread');
-      if (thread)
-      {
-        thread.scrollTop = thread.scrollHeight;
-      }
-      try
-      {
-        const result = await api('/customer/assistant/chat', { message: msg });
-        state.aiHistory.push({ role: 'assistant', content: result.reply, modelUsed: result.modelUsed, deliveryMode: result.deliveryMode });
-        if (state.aiAutoRead && result.reply)
-        {
-          const idx = state.aiHistory.length - 1;
-          startVoiceover('AI Protector reply', [{ title: 'PolicyGuard AI', text: result.reply }], { sourceKey: `ai-msg-${idx}` });
-        }
-      }
-      catch (err)
-      {
-        state.aiHistory.push({ role: 'assistant', content: `Error: ${err.message}`, deliveryMode: 'LOCAL_SAFE_FALLBACK' });
-      }
-      render();
-      const threadAfter = $('#chat-thread');
-      if (threadAfter)
-      {
-        threadAfter.scrollTop = threadAfter.scrollHeight;
-      }
+      await sendAiMessage(msg);
     }
   }
   catch (error)
@@ -3016,33 +3131,7 @@ document.addEventListener('click', async event =>
       {
         await navigate('assistant');
       }
-      state.aiHistory.push({ role: 'user', content: prompt });
-      render();
-      const thread = $('#chat-thread');
-      if (thread)
-      {
-        thread.scrollTop = thread.scrollHeight;
-      }
-      try
-      {
-        const result = await api('/customer/assistant/chat', { message: prompt });
-        state.aiHistory.push({ role: 'assistant', content: result.reply, modelUsed: result.modelUsed, deliveryMode: result.deliveryMode });
-        if (state.aiAutoRead && result.reply)
-        {
-          const idx = state.aiHistory.length - 1;
-          startVoiceover('AI Protector reply', [{ title: 'PolicyGuard AI', text: result.reply }], { sourceKey: `ai-msg-${idx}` });
-        }
-      }
-      catch (err)
-      {
-        state.aiHistory.push({ role: 'assistant', content: `Error: ${err.message}`, deliveryMode: 'LOCAL_SAFE_FALLBACK' });
-      }
-      render();
-      const threadAfter = $('#chat-thread');
-      if (threadAfter)
-      {
-        threadAfter.scrollTop = threadAfter.scrollHeight;
-      }
+      await sendAiMessage(prompt);
     }
     if (name === 'advance-resignation')
     {

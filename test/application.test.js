@@ -589,6 +589,7 @@ describe('PolicyGuard persistent application acceptance', () =>
   {
     process.env.POLICYGUARD_DISABLE_GROQ = '1';
     process.env.POLICYGUARD_DISABLE_LOCAL_AI = '1';
+    process.env.POLICYGUARD_AI_PROVIDER = 'auto';
     const status = (await request(clara, '/customer/assistant/history')).data;
     assert.equal(status.model, 'Qwen 3.8 27B');
     assert.ok(['GROQ_READY', 'FALLBACK_MODE'].includes(status.mode));
@@ -651,6 +652,7 @@ describe('PolicyGuard persistent application acceptance', () =>
     assert.ok(throttled.data.error.includes('Rate limit'));
     delete process.env.POLICYGUARD_DISABLE_GROQ;
     delete process.env.POLICYGUARD_DISABLE_LOCAL_AI;
+    delete process.env.POLICYGUARD_AI_PROVIDER;
 
     const clearRes = await request(clara, '/customer/assistant/history', undefined, undefined, 'DELETE');
     assert.equal(clearRes.status, 200);

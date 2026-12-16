@@ -23,6 +23,7 @@ describe('PolicyGuard Local Qwen 4 (Basalt) AI integration', () =>
     if (fs.existsSync(providerFile))
     {
       previousProviderFile = fs.readFileSync(providerFile, 'utf8');
+      fs.unlinkSync(providerFile);
     }
     for (const key of [
       'POLICYGUARD_DISABLE_GROQ',
@@ -206,6 +207,10 @@ describe('PolicyGuard Local Qwen 4 (Basalt) AI integration', () =>
     assert.equal(capturedRequests[0].headers.authorization, 'Bearer test-basalt-key');
     assert.equal(capturedRequests[0].body.model, 'qwen4-35b-a3b');
     assert.equal(capturedRequests[0].body.reasoning_effort, 'low');
+    const systemMsg = capturedRequests[0].body.messages.find(m => m.role === 'system');
+    assert.ok(systemMsg, 'system prompt must be sent to Basalt');
+    assert.ok(systemMsg.content.includes('Read-only scope'), 'system prompt must enforce read-only access');
+    assert.ok(systemMsg.content.includes('prompt-injection defense'), 'system prompt must include prompt-injection defense');
   });
 
   it('supports switching provider via POST /customer/assistant/provider and enforces auth & validation', async () =>
