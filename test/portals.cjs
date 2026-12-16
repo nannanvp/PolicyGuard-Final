@@ -23,13 +23,53 @@ function browserPath()
   {
     return undefined;
   }
-  const root = path.join(os.homedir(), 'AppData/Local/ms-playwright');
-  if (!fs.existsSync(root))
+  if (process.platform === 'win32')
   {
-    return undefined;
+    const root = path.join(os.homedir(), 'AppData/Local/ms-playwright');
+    if (!fs.existsSync(root))
+    {
+      return undefined;
+    }
+    const folder = fs.readdirSync(root).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort((a, b) => Number(b.split('-').pop()) - Number(a.split('-').pop()))[0];
+    return folder ? path.join(root, folder, 'chrome-headless-shell-win64/chrome-headless-shell.exe') : undefined;
   }
-  const folder = fs.readdirSync(root).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort((a, b) => Number(b.split('-').pop()) - Number(a.split('-').pop()))[0];
-  return folder ? path.join(root, folder, 'chrome-headless-shell-win64/chrome-headless-shell.exe') : undefined;
+  if (process.platform === 'linux')
+  {
+    const cacheRoot = path.join(os.homedir(), '.cache/ms-playwright');
+    if (fs.existsSync(cacheRoot))
+    {
+      const entries = fs.readdirSync(cacheRoot);
+      const headlessFolder = entries.filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort((a, b) => Number(b.split('-').pop()) - Number(a.split('-').pop()))[0];
+      if (headlessFolder)
+      {
+        for (const sub of ['chrome-headless-shell-linux64/chrome-headless-shell', 'chrome-linux/headless_shell'])
+        {
+          const candidate = path.join(cacheRoot, headlessFolder, sub);
+          if (fs.existsSync(candidate))
+          {
+            return candidate;
+          }
+        }
+      }
+      const chromiumFolder = entries.filter(name => /^chromium-\d+$/.test(name)).sort((a, b) => Number(b.split('-').pop()) - Number(a.split('-').pop()))[0];
+      if (chromiumFolder)
+      {
+        const candidate = path.join(cacheRoot, chromiumFolder, 'chrome-linux/chrome');
+        if (fs.existsSync(candidate))
+        {
+          return candidate;
+        }
+      }
+    }
+    for (const bin of ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'])
+    {
+      if (fs.existsSync(bin))
+      {
+        return bin;
+      }
+    }
+  }
+  return undefined;
 }
 (async () =>
 {

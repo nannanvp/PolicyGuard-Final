@@ -23,10 +23,26 @@ function freePort(port) {
 }
 function openBrowser(url) {
   if (process.env.POLICYGUARD_NO_BROWSER === '1') return;
+  let command, args, options;
   if (process.platform === 'win32') {
-    const child = spawn('cmd.exe', ['/d', '/c', 'start', '', url], { windowsHide: true, stdio: 'ignore' });
-    child.on('error', () => console.log(`Open this address in your browser: ${url}`)); child.unref();
+    command = 'cmd.exe';
+    args = ['/d', '/c', 'start', '', url];
+    options = { windowsHide: true, stdio: 'ignore' };
+  } else if (process.platform === 'linux') {
+    command = 'xdg-open';
+    args = [url];
+    options = { detached: true, stdio: 'ignore' };
+  } else if (process.platform === 'darwin') {
+    command = 'open';
+    args = [url];
+    options = { detached: true, stdio: 'ignore' };
+  } else {
+    console.log(`Open this address in your browser: ${url}`);
+    return;
   }
+  const child = spawn(command, args, options);
+  child.on('error', () => console.log(`Open this address in your browser: ${url}`));
+  child.unref();
 }
 async function launch() {
   const directory = path.resolve(process.env.POLICYGUARD_DATA || path.join(__dirname, '../data'));

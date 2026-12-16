@@ -9,7 +9,7 @@
     "test:ui": "node test/portals.cjs",
     "seed": "node scripts/sample-data.js"
   },
-  "engines": { "node": ">=24" },
+  "engines": { "node": ">=22.5.0" },
   "dependencies": {
     "ethers": "6.15.0",
     "ganache": "7.9.2",

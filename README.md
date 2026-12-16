@@ -25,6 +25,29 @@ Use Node.js **24 or newer**. The launcher also recognises the bundled Node runti
 
 **Initial administrator:** username `admin`; the generated password is in **`data/INITIAL_ADMIN.txt`**. There is no public administrator sign-up. Private passwords and signing keys must stay out of a submitted source archive.
 
+## Linux setup and usage
+
+Requires **Node.js 22.5 or newer** (with `node:sqlite` support). All helper scripts live in the repository root:
+
+1. **Install dependencies:**
+   ```bash
+   ./setup-policyguard.sh
+   ```
+   (Pass `--sample` to also seed fictional sample accounts.)
+2. **Start PolicyGuard:**
+   ```bash
+   ./start-policyguard.sh
+   ```
+   Wait for `PolicyGuard ready`, then open **http://127.0.0.1:3000** (or let `xdg-open` launch it automatically; pass `--no-browser` to skip opening a browser). Press **Ctrl+C** to stop safely.
+3. **Optional helper scripts:**
+   - `./setup-sample-data.sh` — Create optional fictional sample accounts (when no customer/agent accounts exist yet).
+   - `./set-groq-api-key.sh [KEY]` — Save a Groq API key to `.local/groq.env` (git-ignored).
+   - `./clear-data.sh [--yes]` — Wipe `data/` and reinitialize fresh chains with only the admin account (preserving the existing admin password if present).
+4. **Run tests:**
+   ```bash
+   npm test
+   ```
+
 ## Optional fictional sample accounts
 
 Stop the server, then double-click **`SETUP_SAMPLE_DATA.cmd`**. This creates two employed agents, two customers and three policies only when there are no existing customer or agent accounts. Repeating successful setup leaves the accounts and passwords unchanged; it never resets your application.
