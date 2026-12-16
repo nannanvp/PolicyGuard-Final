@@ -5,7 +5,7 @@
   "description": "Persistent insurance portals with two linked local Ethereum chains",
   "scripts": {
     "start": "node app-server.js",
-    "test": "node --test --test-concurrency=1 test/application.test.js test/launcher.test.js",
+    "test": "node --test --test-concurrency=1 test/application.test.js test/launcher.test.js test/local-ai.test.js",
     "test:ui": "node test/portals.cjs",
     "seed": "node scripts/sample-data.js"
   },

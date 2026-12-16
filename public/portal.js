@@ -1722,14 +1722,34 @@ function aiText(value)
 
 function assistantView()
 {
-  const status = state.aiStatus || { mode: 'FALLBACK_MODE', model: 'Qwen 3.8 27B' };
-  const live = status.status === 'GROQ_READY' || status.mode === 'GROQ_READY' || status.hasApiKey === true;
+  const status = state.aiStatus || { mode: 'FALLBACK_MODE', model: 'Qwen 3.8 27B', provider: 'auto', localAiAvailable: false };
+  const provider = status.provider || 'auto';
+  const localReady = Boolean(status.localAiAvailable);
+  const isLocalMode = status.mode === 'LOCAL_BASALT_READY';
+  const isGroqMode = status.mode === 'GROQ_READY' || (!isLocalMode && status.hasApiKey === true && provider !== 'local');
+  const live = isLocalMode || isGroqMode;
+  const activeBadgeText = (isLocalMode || provider === 'local')
+    ? 'Qwen 4 35B-A3B · Local Basalt · Grounded on Chain 1337 &amp; 1338'
+    : `Qwen 3.8 27B · Groq Free Tier${localReady ? ' + Local Qwen 4 Backup' : ''} · Grounded on Chain 1337 &amp; 1338`;
+  const statusBadgeText = isLocalMode
+    ? 'Local Qwen 4 (Basalt) Ready'
+    : isGroqMode
+      ? `Groq Live Mode${localReady && provider === 'auto' ? ' · Local Backup Online' : ''}`
+      : 'Offline Deterministic Guardrail';
+  const subtitle = (isLocalMode || provider === 'local')
+    ? 'Grounded assistance powered by local Qwen 4 35B-A3B on Basalt (offline-ready).'
+    : 'Grounded assistance powered by Qwen 3.8 27B on Groq Free Tier API (with local Qwen 4 fallback).';
   const history = state.aiHistory || [];
-  return heading('PolicyGuard AI Protector.', 'Grounded assistance powered by Qwen 3.8 27B on Groq Free Tier API.') +
+  return heading('PolicyGuard AI Protector.', subtitle) +
   `<div class="ai-container">
     <div class="ai-meta-bar">
-      <span class="tag ai-model-badge">Qwen 3.8 27B · Groq Free Tier · Grounded on Chain 1337 &amp; 1338</span>
-      <span class="tag ${live ? 'ready' : 'fallback'}">${live ? 'Groq Live Mode' : 'Offline Deterministic Guardrail'}</span>
+      <span class="tag ai-model-badge">${activeBadgeText}</span>
+      <span class="tag ${live ? 'ready' : 'fallback'}">${statusBadgeText}</span>
+      <select id="ai-provider-select" class="ai-provider-select" aria-label="AI Provider">
+        <option value="auto" ${provider === 'auto' ? 'selected' : ''}>Auto (Groq → Local Qwen 4)</option>
+        <option value="local" ${provider === 'local' ? 'selected' : ''}>Local Qwen 4 (Basalt)</option>
+        <option value="groq" ${provider === 'groq' ? 'selected' : ''}>Groq Cloud (Qwen 3.8)</option>
+      </select>
       <label class="ai-autoread-toggle"><input type="checkbox" id="ai-autoread-toggle" ${state.aiAutoRead ? 'checked' : ''}>Auto-read replies</label>
       <button class="button secondary compact" data-action="clear-ai">Clear Chat History</button>
     </div>
@@ -1748,9 +1768,20 @@ function assistantView()
       ${history.length ? history.map((m, idx) =>
       {
         const isListening = state.voiceover && state.voiceover.sourceKey === `ai-msg-${idx}` && (state.voiceover.playing || state.voiceover.paused) && !state.voiceover.finished;
+        const isLocalReply = m.deliveryMode === 'LOCAL_BASALT_LIVE';
+        const senderLabel = m.role === 'user'
+          ? 'You'
+          : isLocalReply
+            ? 'PolicyGuard AI (Qwen 4 35B-A3B · Local)'
+            : 'PolicyGuard AI (Qwen 3.8 27B)';
+        const badgeLabel = isLocalReply
+          ? 'Local Basalt'
+          : m.deliveryMode === 'GROQ_LIVE'
+            ? 'Groq Live'
+            : 'Safe Guardrail';
         return `
         <div class="chat-msg ${m.role}">
-          <div class="chat-sender">${m.role === 'user' ? 'You' : 'PolicyGuard AI (Qwen 3.8 27B)'} ${m.deliveryMode ? `<small class="delivery-badge">${m.deliveryMode === 'GROQ_LIVE' ? 'Groq Live' : 'Safe Guardrail'}</small>` : ''}${m.role === 'assistant' ? `<button type="button" class="ai-listen-btn" data-action="ai-listen" data-msg-index="${idx}" aria-pressed="${isListening}">${isListening ? '⏹ Stop' : '🔊 Listen'}</button>` : ''}</div>
+          <div class="chat-sender">${senderLabel} ${m.deliveryMode ? `<small class="delivery-badge">${badgeLabel}</small>` : ''}${m.role === 'assistant' ? `<button type="button" class="ai-listen-btn" data-action="ai-listen" data-msg-index="${idx}" aria-pressed="${isListening}">${isListening ? '⏹ Stop' : '🔊 Listen'}</button>` : ''}</div>
           <div class="chat-text">${aiText(m.content)}</div>
         </div>`;
       }).join('') : '<div class="empty"><p>No messages yet. Ask a question or click a quick doubt above.</p></div>'}
@@ -2617,7 +2648,7 @@ document.addEventListener('submit', async event =>
   }
 });
 
-document.addEventListener('change', event =>
+document.addEventListener('change', async event =>
 {
   if (event.target.id === 'dialog-ack')
   {
@@ -2662,6 +2693,20 @@ document.addEventListener('change', event =>
   {
     state.aiAutoRead = Boolean(event.target.checked);
     saveTtsPref('pg-ai-autoread', state.aiAutoRead);
+  }
+  if (event.target.id === 'ai-provider-select')
+  {
+    const provider = event.target.value;
+    try
+    {
+      state.aiStatus = await api('/customer/assistant/provider', { provider });
+      render();
+      toast(`AI provider set to ${provider === 'local' ? 'Local Qwen 4 (Basalt)' : provider === 'groq' ? 'Groq Cloud' : 'Auto (Groq → Local Qwen 4)'}.`);
+    }
+    catch (err)
+    {
+      toast(err.message, true);
+    }
   }
 });
 

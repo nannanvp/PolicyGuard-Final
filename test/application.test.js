@@ -588,6 +588,7 @@ describe('PolicyGuard persistent application acceptance', () =>
   it('provides grounded, privacy-safe AI answers and warns against bonus grouping scams', async () =>
   {
     process.env.POLICYGUARD_DISABLE_GROQ = '1';
+    process.env.POLICYGUARD_DISABLE_LOCAL_AI = '1';
     const status = (await request(clara, '/customer/assistant/history')).data;
     assert.equal(status.model, 'Qwen 3.8 27B');
     assert.ok(['GROQ_READY', 'FALLBACK_MODE'].includes(status.mode));
@@ -649,6 +650,7 @@ describe('PolicyGuard persistent application acceptance', () =>
     assert.equal(throttled.status, 429);
     assert.ok(throttled.data.error.includes('Rate limit'));
     delete process.env.POLICYGUARD_DISABLE_GROQ;
+    delete process.env.POLICYGUARD_DISABLE_LOCAL_AI;
 
     const clearRes = await request(clara, '/customer/assistant/history', undefined, undefined, 'DELETE');
     assert.equal(clearRes.status, 200);

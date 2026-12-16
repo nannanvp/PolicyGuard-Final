@@ -48,6 +48,28 @@ Requires **Node.js 22.5 or newer** (with `node:sqlite` support). All helper scri
    npm test
    ```
 
+### Offline presentation mode (Local Qwen 4 via Basalt)
+
+For presentations with limited or no internet access, PolicyGuard can route Customer AI Protector requests to the local **Qwen 4 35B-A3B (`qwen4-35b-a3b`)** model served by **Basalt** on `http://127.0.0.1:8080` instead of Groq (`Qwen 3.8 27B`):
+
+1. **Start the local Basalt server:**
+   ```bash
+   qwen-start
+   ```
+2. **Start PolicyGuard in local AI mode** (or leave `Auto` mode enabled so PolicyGuard automatically falls back from Groq to Local Qwen 4 whenever Groq is unavailable or unconfigured):
+   ```bash
+   ./start-policyguard.sh --local-ai
+   ```
+3. **Switch live in the Customer Portal:** In **AI Protector**, use the provider selector (`Auto (Groq → Local Qwen 4)`, `Local Qwen 4 (Basalt)`, or `Groq Cloud (Qwen 3.8)`).
+
+Optional environment variables:
+- `POLICYGUARD_AI_PROVIDER` (`auto`, `local`, or `groq`; default `auto`)
+- `POLICYGUARD_LOCAL_AI_URL` (default `http://127.0.0.1:8080`)
+- `POLICYGUARD_LOCAL_AI_MODEL` (default `qwen4-35b-a3b`)
+- `POLICYGUARD_LOCAL_AI_REASONING` (`none`, `low`, `medium`, `high`, `xhigh`, `max`; default `low`)
+- `POLICYGUARD_LOCAL_AI_TIMEOUT_MS` (default `120000`)
+- `POLICYGUARD_DISABLE_LOCAL_AI` (`1` to disable local Basalt probing/calls)
+
 ## Optional fictional sample accounts
 
 Stop the server, then double-click **`SETUP_SAMPLE_DATA.cmd`**. This creates two employed agents, two customers and three policies only when there are no existing customer or agent accounts. Repeating successful setup leaves the accounts and passwords unchanged; it never resets your application.

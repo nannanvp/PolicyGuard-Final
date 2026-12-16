@@ -414,7 +414,7 @@ async function createServer(options = {})
       await requireRole('customer');
       if (route === '/customer/assistant/history' && method === 'GET')
       {
-        return { history: app.assistant.history(user), ...app.assistant.status() };
+        return { history: app.assistant.history(user), ...(await app.assistant.status()) };
       }
       if (route === '/customer/assistant/history' && method === 'DELETE')
       {
@@ -435,6 +435,14 @@ async function createServer(options = {})
           fault(400, 'API key is required.');
         }
         return app.assistant.setApiKey(body.apiKey);
+      }
+      if (route === '/customer/assistant/provider' && method === 'POST')
+      {
+        if (!body || typeof body.provider !== 'string')
+        {
+          fault(400, 'Provider is required (auto, local, or groq).');
+        }
+        return app.assistant.setProvider(body.provider);
       }
       fault(404, 'Assistant endpoint not found.');
     }
